@@ -1,0 +1,6 @@
+{
+  "name": "میوز حسابونه — Muse Multi-Account",
+  "description": "د وینډوز لپاره الکترون ډیسکټاپ اپلیکیشن چې په پښتو RTL کې ګڼ میټا میوز حسابونه په جلا خوندي ناستو کې مدیریت کوي.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

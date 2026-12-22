@@ -1,0 +1,161 @@
+import { AlertCircle, ExternalLink, Plus, RotateCw, ShieldCheck } from 'lucide-react';
+import { getStrings, getTextDir } from '../lib/i18n';
+import {
+  getPartitionName,
+  MUSE_HOME_URL,
+  type Account,
+  type AccountViewState,
+  type AppLanguage,
+} from '../types/account';
+import { BrandMark } from './BrandMark';
+
+interface EmptyWorkspaceProps {
+  language: AppLanguage;
+  hasAccounts: boolean;
+  activeAccount: Account | null;
+  viewState?: AccountViewState;
+  isElectron: boolean;
+  onAddAccount: () => void;
+  onReload: () => void;
+  onOpenExternal: () => void;
+}
+
+export function EmptyWorkspace({
+  language,
+  hasAccounts,
+  activeAccount,
+  viewState,
+  isElectron,
+  onAddAccount,
+  onReload,
+  onOpenExternal,
+}: EmptyWorkspaceProps) {
+  const t = getStrings(language);
+  const dir = getTextDir(language);
+
+  if (!hasAccounts) {
+    return (
+      <div
+        dir={dir}
+        className="flex min-h-0 flex-1 items-center justify-center bg-canvas px-8 py-12"
+      >
+        <div className="flex max-w-[440px] flex-col items-center text-center">
+          <BrandMark size={48} />
+          <h2 className="mt-5 text-[22px] font-semibold leading-snug text-ink-primary [text-wrap:balance]">
+            {t.emptyAccountsTitle}
+          </h2>
+          <p className="mt-2.5 text-[14px] leading-relaxed text-ink-secondary">
+            {t.emptyAccountsBody}
+          </p>
+          <button
+            type="button"
+            onClick={onAddAccount}
+            className="mt-6 inline-flex h-10 items-center justify-center gap-2 rounded-lg bg-accent px-5 text-[14px] font-semibold whitespace-nowrap text-white transition-colors duration-150 hover:bg-accent-hover active:bg-accent-pressed focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+          >
+            <Plus className="h-4 w-4" />
+            <span>{t.addFirstAccount}</span>
+          </button>
+          <p className="mt-6 text-[12px] text-ink-muted">{t.shortcutsHint}</p>
+        </div>
+      </div>
+    );
+  }
+
+  if (isElectron && activeAccount && viewState?.error) {
+    return (
+      <div
+        dir={dir}
+        className="flex min-h-0 flex-1 items-center justify-center bg-canvas px-8 py-12"
+      >
+        <div className="flex max-w-[460px] flex-col items-center text-center">
+          <AlertCircle className="h-10 w-10 text-danger" />
+          <h2 className="mt-4 text-[18px] font-semibold text-ink-primary">{t.loadErrorTitle}</h2>
+          <p className="mt-2 text-[13.5px] leading-relaxed text-ink-secondary">{t.loadErrorHint}</p>
+          <p dir="ltr" className="mt-3 font-mono text-[12px] text-ink-muted">
+            {viewState.error}
+          </p>
+          <div className="mt-6 flex items-center gap-3">
+            <button
+              type="button"
+              onClick={onReload}
+              className="inline-flex h-9 items-center gap-2 rounded-lg bg-accent px-4 text-[13px] font-semibold whitespace-nowrap text-white transition-colors duration-150 hover:bg-accent-hover focus-visible:outline-2 focus-visible:outline-accent"
+            >
+              <RotateCw className="h-3.5 w-3.5" />
+              <span>{t.retry}</span>
+            </button>
+            <button
+              type="button"
+              onClick={onOpenExternal}
+              className="inline-flex h-9 items-center gap-2 rounded-lg border border-border-strong px-4 text-[13px] font-medium whitespace-nowrap text-ink-secondary transition-colors duration-150 hover:bg-surface-hover hover:text-ink-primary focus-visible:outline-2 focus-visible:outline-accent"
+            >
+              <ExternalLink className="h-3.5 w-3.5" />
+              <span>{t.openInBrowser}</span>
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  if (!isElectron && activeAccount) {
+    return (
+      <div
+        dir={dir}
+        className="flex min-h-0 flex-1 items-center justify-center bg-canvas px-8 py-12"
+      >
+        <div className="w-full max-w-[540px] rounded-xl border border-border-subtle bg-surface p-8 text-center">
+          <div className="mx-auto mb-4 flex h-12 w-12 items-center justify-center rounded-xl bg-surface-raised">
+            <ShieldCheck className="h-6 w-6 text-accent" />
+          </div>
+          <h2 className="text-[18px] font-semibold text-ink-primary">{t.previewNoticeTitle}</h2>
+          <p className="mt-2.5 text-[13.5px] leading-relaxed text-ink-secondary">
+            {t.previewNoticeBody}
+          </p>
+
+          <dl className="mt-6 flex flex-col gap-2.5 border-y border-border-subtle py-4 text-[13px]">
+            <div className="flex items-center justify-between gap-4">
+              <dt className="text-ink-muted">{t.accountNameLabel}</dt>
+              <dd className="flex min-w-0 items-center gap-2 font-medium text-ink-primary">
+                <span
+                  aria-hidden="true"
+                  style={{ backgroundColor: activeAccount.color }}
+                  className="h-2.5 w-2.5 shrink-0 rounded-full"
+                />
+                <span className="truncate">{activeAccount.name}</span>
+              </dd>
+            </div>
+            <div className="flex items-center justify-between gap-4">
+              <dt className="text-ink-muted">{t.previewUrlLabel}</dt>
+              <dd dir="ltr" className="font-mono text-[12.5px] text-ink-secondary">
+                {MUSE_HOME_URL}
+              </dd>
+            </div>
+            <div className="flex items-center justify-between gap-4">
+              <dt className="text-ink-muted">{t.previewSessionLabel}</dt>
+              <dd dir="ltr" className="truncate font-mono text-[12px] text-ink-secondary">
+                {getPartitionName(activeAccount.id)}
+              </dd>
+            </div>
+          </dl>
+
+          <p className="mt-4 text-[12px] leading-relaxed text-ink-muted">
+            {t.previewIsolationNote}
+          </p>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div dir={dir} className="flex min-h-0 flex-1 items-center justify-center bg-canvas px-8">
+      {!activeAccount && (
+        <div className="max-w-[380px] text-center">
+          <h2 className="text-[17px] font-semibold text-ink-primary">{t.noActiveAccountTitle}</h2>
+          <p className="mt-2 text-[13px] leading-relaxed text-ink-secondary">
+            {t.noActiveAccountBody}
+          </p>
+        </div>
+      )}
+    </div>
+  );
+}
