@@ -24,12 +24,13 @@ win:
         - x64
 
 nsis:
+  unicode: true
   oneClick: false
   perMachine: false
   allowToChangeInstallationDirectory: true
   createDesktopShortcut: true
   createStartMenuShortcut: true
-  shortcutName: میوز حسابونه
+  shortcutName: Muse Accounts
   deleteAppDataOnUninstall: false
   installerIcon: build/icon.ico
   uninstallerIcon: build/icon.ico
