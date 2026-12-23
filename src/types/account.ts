@@ -1,7 +1,14 @@
 export const MUSE_HOME_URL = 'https://muse.ai';
 
 export const SIDEBAR_WIDTH = 280;
+export const SIDEBAR_MIN_WIDTH = 200;
+export const SIDEBAR_MAX_WIDTH = 440;
 export const TOPBAR_HEIGHT = 48;
+
+export function clampSidebarWidth(value: unknown): number {
+  const num = typeof value === 'number' && Number.isFinite(value) ? Math.round(value) : SIDEBAR_WIDTH;
+  return Math.max(SIDEBAR_MIN_WIDTH, Math.min(SIDEBAR_MAX_WIDTH, num));
+}
 
 export const ACCOUNT_COLORS = [
   '#0EA5E9', // sky
@@ -60,6 +67,7 @@ export interface AppSnapshot {
   accounts: Account[];
   activeAccountId: string | null;
   sidebarCollapsed: boolean;
+  sidebarWidth: number;
   language: AppLanguage;
   viewStates: Record<string, AccountViewState>;
   updateState: UpdateState;
@@ -96,6 +104,7 @@ export interface MuseManagerAPI {
   openAllAccounts: () => Promise<AppSnapshot>;
   closeAllAccounts: () => Promise<AppSnapshot>;
   setSidebarCollapsed: (collapsed: boolean) => Promise<AppSnapshot>;
+  setSidebarWidth: (width: number, persist?: boolean) => Promise<void>;
   setLanguage: (language: AppLanguage) => Promise<AppSnapshot>;
   setOverlayOpen: (open: boolean) => Promise<void>;
   goBack: (id: string) => Promise<void>;

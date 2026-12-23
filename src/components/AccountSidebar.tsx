@@ -18,6 +18,7 @@ import { BrandMark } from './BrandMark';
 
 interface AccountSidebarProps {
   language: AppLanguage;
+  width: number;
   accounts: Account[];
   activeAccountId: string | null;
   viewStates: Record<string, AccountViewState>;
@@ -59,6 +60,7 @@ function getAccountStateLabel(language: AppLanguage, viewState?: AccountViewStat
 
 export function AccountSidebar({
   language,
+  width,
   accounts,
   activeAccountId,
   viewStates,
@@ -100,10 +102,11 @@ export function AccountSidebar({
     <aside
       dir={dir}
       aria-label={t.accountsHeading}
-      className="flex h-full w-[280px] shrink-0 flex-col border-r border-border-subtle bg-surface text-ink-primary select-none"
+      style={{ width }}
+      className="flex h-full shrink-0 flex-col border-r border-border-subtle bg-surface text-ink-primary select-none"
     >
-      {/* Top header */}
-      <div className="flex h-[48px] shrink-0 items-center justify-between gap-2 border-b border-border-subtle px-3.5">
+      {/* Top header (draggable region for frameless Windows window) */}
+      <div className="app-drag flex h-[48px] shrink-0 items-center justify-between gap-2 border-b border-border-subtle px-3.5">
         <div className="flex min-w-0 items-center gap-2.5">
           <BrandMark size={28} />
           <h1 className="truncate text-[13.5px] font-semibold leading-none text-ink-primary">
@@ -115,7 +118,7 @@ export function AccountSidebar({
           onClick={onCollapse}
           title={t.hideSidebar}
           aria-label={t.hideSidebar}
-          className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-ink-secondary transition-colors duration-150 hover:bg-surface-hover hover:text-ink-primary focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-accent"
+          className="app-no-drag inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-ink-secondary transition-colors duration-150 hover:bg-surface-hover hover:text-ink-primary focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-accent"
         >
           <PanelLeftClose className="h-4 w-4" />
         </button>
@@ -138,19 +141,19 @@ export function AccountSidebar({
               type="button"
               onClick={onOpenAll}
               disabled={!hasClosedAccounts}
-              className="inline-flex h-8 items-center justify-center gap-1.5 rounded-md border border-border-subtle bg-canvas px-2 text-[12px] font-medium whitespace-nowrap text-ink-secondary transition-colors duration-150 hover:border-border-strong hover:text-ink-primary disabled:cursor-not-allowed disabled:opacity-40 focus-visible:outline-2 focus-visible:outline-accent"
+              className="inline-flex h-8 min-w-0 items-center justify-center gap-1 rounded-md border border-border-subtle bg-canvas px-1.5 text-[11.5px] font-medium whitespace-nowrap text-ink-secondary transition-colors duration-150 hover:border-border-strong hover:text-ink-primary disabled:cursor-not-allowed disabled:opacity-40 focus-visible:outline-2 focus-visible:outline-accent"
             >
               <Play className="h-3 w-3 shrink-0" />
-              <span>{t.openAll}</span>
+              <span className="truncate">{t.openAll}</span>
             </button>
             <button
               type="button"
               onClick={onCloseAll}
               disabled={!hasOpenAccounts}
-              className="inline-flex h-8 items-center justify-center gap-1.5 rounded-md border border-border-subtle bg-canvas px-2 text-[12px] font-medium whitespace-nowrap text-ink-secondary transition-colors duration-150 hover:border-danger/60 hover:text-danger disabled:cursor-not-allowed disabled:opacity-40 focus-visible:outline-2 focus-visible:outline-danger"
+              className="inline-flex h-8 min-w-0 items-center justify-center gap-1 rounded-md border border-border-subtle bg-canvas px-1.5 text-[11.5px] font-medium whitespace-nowrap text-ink-secondary transition-colors duration-150 hover:border-danger/60 hover:text-danger disabled:cursor-not-allowed disabled:opacity-40 focus-visible:outline-2 focus-visible:outline-danger"
             >
               <Square className="h-3 w-3 shrink-0" />
-              <span>{t.closeAll}</span>
+              <span className="truncate">{t.closeAll}</span>
             </button>
           </div>
         )}
@@ -332,26 +335,26 @@ export function AccountSidebar({
               : 'border-border-subtle bg-canvas text-ink-secondary hover:border-border-strong hover:text-ink-primary'
           }`}
         >
-          <span className="inline-flex items-center gap-1.5">
+          <span className="inline-flex min-w-0 items-center gap-1.5">
             <ArrowUpCircle
               className={`h-3.5 w-3.5 shrink-0 ${hasUpdateReady ? 'text-accent' : ''}`}
             />
-            <span>{t.checkForUpdates}</span>
+            <span className="truncate">{t.checkForUpdates}</span>
           </span>
-          <span dir="ltr" className="font-mono text-[11px] text-ink-muted tabular-nums">
+          <span dir="ltr" className="shrink-0 font-mono text-[11px] text-ink-muted tabular-nums">
             v{appVersion}
           </span>
         </button>
 
         <div className="flex items-center justify-between gap-2">
-          <span className="inline-flex items-center gap-1.5 text-[11.5px] text-ink-muted">
+          <span className="inline-flex min-w-0 items-center gap-1.5 text-[11.5px] text-ink-muted">
             <Globe className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-            <span>{t.languageLabel}</span>
+            <span className="truncate">{t.languageLabel}</span>
           </span>
           <div
             role="group"
             aria-label={t.languageLabel}
-            className="inline-flex items-center gap-0.5 rounded-md border border-border-subtle bg-canvas p-0.5"
+            className="inline-flex shrink-0 items-center gap-0.5 rounded-md border border-border-subtle bg-canvas p-0.5"
           >
             <button
               type="button"

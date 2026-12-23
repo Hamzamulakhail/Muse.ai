@@ -52,6 +52,7 @@ export interface UIStrings {
 
   hideSidebar: string;
   showSidebar: string;
+  resizeSidebar: string;
   back: string;
   forward: string;
   reload: string;
@@ -154,6 +155,7 @@ const ps: UIStrings = {
 
   hideSidebar: 'لارښود پټول',
   showSidebar: 'لارښود ښودل',
+  resizeSidebar: 'د نري یا پلن کولو لپاره کش کړئ · دوه ځله کلیک د بېرته عادي کېدو لپاره',
   back: 'شاته',
   forward: 'مخکې',
   reload: 'بیا بارول',
@@ -265,6 +267,7 @@ const en: UIStrings = {
 
   hideSidebar: 'Hide sidebar',
   showSidebar: 'Show sidebar',
+  resizeSidebar: 'Drag to resize · Double-click to reset',
   back: 'Back',
   forward: 'Forward',
   reload: 'Reload',

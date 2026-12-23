@@ -1,13 +1,20 @@
 import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
-import { ACCOUNT_COLORS, type Account, type AppLanguage } from '../src/types/account';
+import {
+  ACCOUNT_COLORS,
+  clampSidebarWidth,
+  SIDEBAR_WIDTH,
+  type Account,
+  type AppLanguage,
+} from '../src/types/account';
 
 export interface StoredData {
   version: 1;
   accounts: Account[];
   activeAccountId: string | null;
   sidebarCollapsed: boolean;
+  sidebarWidth: number;
   language: AppLanguage;
 }
 
@@ -80,6 +87,7 @@ function createDefaultData(): StoredData {
     accounts: [],
     activeAccountId: null,
     sidebarCollapsed: false,
+    sidebarWidth: SIDEBAR_WIDTH,
     language: 'ps',
   };
 }
@@ -149,6 +157,7 @@ export class AccountStore {
           : (accounts[0]?.id ?? null);
 
       const sidebarCollapsed = Boolean(record.sidebarCollapsed);
+      const sidebarWidth = clampSidebarWidth(record.sidebarWidth);
       const language = sanitizeLanguage(record.language);
 
       return {
@@ -156,6 +165,7 @@ export class AccountStore {
         accounts,
         activeAccountId,
         sidebarCollapsed,
+        sidebarWidth,
         language,
       };
     } catch {
@@ -177,6 +187,7 @@ export class AccountStore {
       accounts: this.data.accounts.map((acc) => ({ ...acc })),
       activeAccountId: this.data.activeAccountId,
       sidebarCollapsed: this.data.sidebarCollapsed,
+      sidebarWidth: this.data.sidebarWidth,
       language: this.data.language,
     };
   }
@@ -271,6 +282,12 @@ export class AccountStore {
     this.data.sidebarCollapsed = Boolean(collapsed);
     this.save();
     return this.data.sidebarCollapsed;
+  }
+
+  setSidebarWidth(widthInput: unknown): number {
+    this.data.sidebarWidth = clampSidebarWidth(widthInput);
+    this.save();
+    return this.data.sidebarWidth;
   }
 
   setLanguage(languageInput: unknown): AppLanguage {

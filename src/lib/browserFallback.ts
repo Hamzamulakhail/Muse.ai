@@ -1,6 +1,8 @@
 import {
   ACCOUNT_COLORS,
+  clampSidebarWidth,
   MUSE_HOME_URL,
+  SIDEBAR_WIDTH,
   type Account,
   type AccountViewState,
   type AppLanguage,
@@ -18,6 +20,7 @@ interface PreviewStorage {
   accounts: Account[];
   activeAccountId: string | null;
   sidebarCollapsed: boolean;
+  sidebarWidth: number;
   language: AppLanguage;
 }
 
@@ -43,7 +46,13 @@ function loadStorage(): PreviewStorage {
   try {
     const raw = window.localStorage.getItem(STORAGE_KEY);
     if (!raw) {
-      return { accounts: [], activeAccountId: null, sidebarCollapsed: false, language: 'ps' };
+      return {
+        accounts: [],
+        activeAccountId: null,
+        sidebarCollapsed: false,
+        sidebarWidth: SIDEBAR_WIDTH,
+        language: 'ps',
+      };
     }
     const parsed = JSON.parse(raw) as Partial<PreviewStorage>;
     const accounts = Array.isArray(parsed.accounts) ? parsed.accounts : [];
@@ -56,10 +65,17 @@ function loadStorage(): PreviewStorage {
       accounts,
       activeAccountId,
       sidebarCollapsed: Boolean(parsed.sidebarCollapsed),
+      sidebarWidth: clampSidebarWidth(parsed.sidebarWidth),
       language: parsed.language === 'en' ? 'en' : 'ps',
     };
   } catch {
-    return { accounts: [], activeAccountId: null, sidebarCollapsed: false, language: 'ps' };
+    return {
+      accounts: [],
+      activeAccountId: null,
+      sidebarCollapsed: false,
+      sidebarWidth: SIDEBAR_WIDTH,
+      language: 'ps',
+    };
   }
 }
 
@@ -98,11 +114,12 @@ export function createBrowserPreviewAPI(): MuseManagerAPI {
       accounts: state.accounts.map((a) => ({ ...a })),
       activeAccountId: state.activeAccountId,
       sidebarCollapsed: state.sidebarCollapsed,
+      sidebarWidth: state.sidebarWidth,
       language: state.language,
       viewStates,
       updateState: { ...updateState },
       isElectron: false,
-      appVersion: '1.1.0',
+      appVersion: '1.2.0',
     };
   };
 
@@ -221,6 +238,16 @@ export function createBrowserPreviewAPI(): MuseManagerAPI {
     setSidebarCollapsed: async (collapsed: boolean) => {
       state = { ...state, sidebarCollapsed: Boolean(collapsed) };
       return emit();
+    },
+
+    setSidebarWidth: async (width: number, persist = true) => {
+      const clamped = clampSidebarWidth(width);
+      state = { ...state, sidebarWidth: clamped };
+      if (persist) {
+        saveStorage(state);
+      }
+      const snap = buildSnapshot();
+      listeners.forEach((fn) => fn(snap));
     },
 
     setLanguage: async (language: AppLanguage) => {

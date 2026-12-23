@@ -71,7 +71,9 @@ export function TopToolbar({
   return (
     <header
       dir={dir}
-      className="relative flex h-[48px] w-full shrink-0 items-center justify-between gap-4 border-b border-border-subtle bg-surface px-3.5 text-ink-primary select-none"
+      className={`app-drag relative flex h-[48px] w-full shrink-0 items-center justify-between gap-4 border-b border-border-subtle bg-surface pl-3.5 text-ink-primary select-none ${
+        isElectron ? 'pr-[144px]' : 'pr-3.5'
+      }`}
     >
       {/* Active account context */}
       <div className="flex min-w-0 items-center gap-2.5">
@@ -81,7 +83,7 @@ export function TopToolbar({
             onClick={onExpandSidebar}
             title={t.showSidebar}
             aria-label={t.showSidebar}
-            className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-ink-secondary transition-colors duration-150 hover:bg-surface-hover hover:text-ink-primary focus-visible:outline-2 focus-visible:outline-accent"
+            className="app-no-drag inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-ink-secondary transition-colors duration-150 hover:bg-surface-hover hover:text-ink-primary focus-visible:outline-2 focus-visible:outline-accent"
           >
             <PanelLeftOpen className="h-4 w-4" />
           </button>
@@ -128,7 +130,7 @@ export function TopToolbar({
 
       {/* View navigation & power controls */}
       {activeAccount && (
-        <div className="flex shrink-0 items-center gap-1">
+        <div className="app-no-drag flex shrink-0 items-center gap-1">
           {isOpen && (
             <>
               <button

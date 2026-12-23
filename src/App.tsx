@@ -9,6 +9,10 @@ import { createBrowserPreviewAPI } from './lib/browserFallback';
 import { getStrings } from './lib/i18n';
 import {
   ACCOUNT_COLORS,
+  clampSidebarWidth,
+  SIDEBAR_MAX_WIDTH,
+  SIDEBAR_MIN_WIDTH,
+  SIDEBAR_WIDTH,
   type Account,
   type AppLanguage,
   type AppSnapshot,
@@ -26,11 +30,12 @@ const INITIAL_SNAPSHOT: AppSnapshot = {
   accounts: [],
   activeAccountId: null,
   sidebarCollapsed: false,
+  sidebarWidth: SIDEBAR_WIDTH,
   language: 'ps',
   viewStates: {},
-  updateState: { status: 'idle', currentVersion: '1.1.0' },
+  updateState: { status: 'idle', currentVersion: '1.2.0' },
   isElectron: false,
-  appVersion: '1.1.0',
+  appVersion: '1.2.0',
 };
 
 export default function App() {
@@ -41,14 +46,19 @@ export default function App() {
   const api = apiRef.current;
 
   const [snapshot, setSnapshot] = useState<AppSnapshot>(INITIAL_SNAPSHOT);
+  const [sidebarWidth, setSidebarWidth] = useState<number>(SIDEBAR_WIDTH);
+  const [isResizing, setIsResizing] = useState(false);
   const [ready, setReady] = useState(false);
   const [modal, setModal] = useState<ModalState>(null);
+  const dragRafRef = useRef<number | null>(null);
+  const pendingWidthRef = useRef<number>(SIDEBAR_WIDTH);
 
   useEffect(() => {
     let active = true;
     const unsubscribe = api.onStateChanged((next) => {
       if (active) {
         setSnapshot(next);
+        setSidebarWidth(clampSidebarWidth(next.sidebarWidth));
         setReady(true);
       }
     });
@@ -58,6 +68,7 @@ export default function App() {
       .then((initial) => {
         if (active) {
           setSnapshot(initial);
+          setSidebarWidth(clampSidebarWidth(initial.sidebarWidth));
           setReady(true);
         }
       })
@@ -68,6 +79,9 @@ export default function App() {
     return () => {
       active = false;
       unsubscribe();
+      if (dragRafRef.current !== null) {
+        cancelAnimationFrame(dragRafRef.current);
+      }
     };
   }, [api]);
 
@@ -208,37 +222,128 @@ export default function App() {
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [snapshot.accounts, snapshot.sidebarCollapsed, handleSelectAccount, handleToggleSidebar]);
 
+  const handleResizePointerDown = useCallback(
+    (event: React.PointerEvent<HTMLDivElement>) => {
+      event.preventDefault();
+      event.currentTarget.setPointerCapture(event.pointerId);
+      setIsResizing(true);
+      const next = clampSidebarWidth(event.clientX);
+      pendingWidthRef.current = next;
+      setSidebarWidth(next);
+      void api.setSidebarWidth(next, false);
+    },
+    [api],
+  );
+
+  const handleResizePointerMove = useCallback(
+    (event: React.PointerEvent<HTMLDivElement>) => {
+      if (!isResizing) return;
+      const next = clampSidebarWidth(event.clientX);
+      pendingWidthRef.current = next;
+      setSidebarWidth(next);
+      if (dragRafRef.current === null) {
+        dragRafRef.current = requestAnimationFrame(() => {
+          dragRafRef.current = null;
+          void api.setSidebarWidth(pendingWidthRef.current, false);
+        });
+      }
+    },
+    [api, isResizing],
+  );
+
+  const handleResizePointerUp = useCallback(
+    (event: React.PointerEvent<HTMLDivElement>) => {
+      if (!isResizing) return;
+      if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+        event.currentTarget.releasePointerCapture(event.pointerId);
+      }
+      if (dragRafRef.current !== null) {
+        cancelAnimationFrame(dragRafRef.current);
+        dragRafRef.current = null;
+      }
+      const finalWidth = clampSidebarWidth(event.clientX);
+      setIsResizing(false);
+      setSidebarWidth(finalWidth);
+      void api.setSidebarWidth(finalWidth, true);
+    },
+    [api, isResizing],
+  );
+
+  const handleResizeReset = useCallback(() => {
+    setSidebarWidth(SIDEBAR_WIDTH);
+    void api.setSidebarWidth(SIDEBAR_WIDTH, true);
+  }, [api]);
+
   const nextDefaultColor = ACCOUNT_COLORS[snapshot.accounts.length % ACCOUNT_COLORS.length];
 
   return (
     /* Outer layout stays LTR so the sidebar is strictly anchored on the LEFT,
        while UI text and direction follow the selected language (Pashto RTL / English LTR). */
-    <div dir="ltr" className="flex h-screen w-screen overflow-hidden bg-canvas text-ink-primary">
+    <div
+      dir="ltr"
+      className={`flex h-screen w-screen overflow-hidden bg-canvas text-ink-primary ${
+        isResizing ? 'cursor-col-resize select-none' : ''
+      }`}
+    >
       {!snapshot.sidebarCollapsed && (
-        <AccountSidebar
-          language={snapshot.language}
-          accounts={snapshot.accounts}
-          activeAccountId={snapshot.activeAccountId}
-          viewStates={snapshot.viewStates}
-          updateState={snapshot.updateState}
-          appVersion={snapshot.appVersion}
-          onSelect={(id) => void handleSelectAccount(id)}
-          onOpenAccount={(id) => void handleOpenAccount(id)}
-          onCloseAccount={(id) => void handleCloseAccount(id)}
-          onOpenAll={() => void handleOpenAll()}
-          onCloseAll={() => void handleCloseAll()}
-          onAdd={() => setModal({ type: 'create' })}
-          onEdit={(account) => setModal({ type: 'rename', account })}
-          onDelete={(account) => setModal({ type: 'delete', account })}
-          onCollapse={() => void handleToggleSidebar(true)}
-          onLanguageChange={(lang) => void handleLanguageChange(lang)}
-          onOpenUpdates={() => {
-            setModal({ type: 'updates' });
-            if (snapshot.updateState.status === 'idle') {
-              void handleCheckUpdates();
-            }
-          }}
-        />
+        <div className="relative flex h-full shrink-0">
+          <AccountSidebar
+            language={snapshot.language}
+            width={sidebarWidth}
+            accounts={snapshot.accounts}
+            activeAccountId={snapshot.activeAccountId}
+            viewStates={snapshot.viewStates}
+            updateState={snapshot.updateState}
+            appVersion={snapshot.appVersion}
+            onSelect={(id) => void handleSelectAccount(id)}
+            onOpenAccount={(id) => void handleOpenAccount(id)}
+            onCloseAccount={(id) => void handleCloseAccount(id)}
+            onOpenAll={() => void handleOpenAll()}
+            onCloseAll={() => void handleCloseAll()}
+            onAdd={() => setModal({ type: 'create' })}
+            onEdit={(account) => setModal({ type: 'rename', account })}
+            onDelete={(account) => setModal({ type: 'delete', account })}
+            onCollapse={() => void handleToggleSidebar(true)}
+            onLanguageChange={(lang) => void handleLanguageChange(lang)}
+            onOpenUpdates={() => {
+              setModal({ type: 'updates' });
+              if (snapshot.updateState.status === 'idle') {
+                void handleCheckUpdates();
+              }
+            }}
+          />
+
+          {/* Draggable vertical divider kept strictly inside sidebar bounds so native WebContentsView never covers it */}
+          <div
+            role="separator"
+            aria-orientation="vertical"
+            aria-label={getStrings(snapshot.language).resizeSidebar}
+            aria-valuemin={SIDEBAR_MIN_WIDTH}
+            aria-valuemax={SIDEBAR_MAX_WIDTH}
+            aria-valuenow={sidebarWidth}
+            tabIndex={0}
+            title={getStrings(snapshot.language).resizeSidebar}
+            onPointerDown={handleResizePointerDown}
+            onPointerMove={handleResizePointerMove}
+            onPointerUp={handleResizePointerUp}
+            onPointerCancel={handleResizePointerUp}
+            onDoubleClick={handleResizeReset}
+            onKeyDown={(e) => {
+              if (e.key === 'ArrowLeft') {
+                const next = clampSidebarWidth(sidebarWidth - 16);
+                setSidebarWidth(next);
+                void api.setSidebarWidth(next, true);
+              } else if (e.key === 'ArrowRight') {
+                const next = clampSidebarWidth(sidebarWidth + 16);
+                setSidebarWidth(next);
+                void api.setSidebarWidth(next, true);
+              }
+            }}
+            className={`app-no-drag absolute top-0 right-0 z-20 h-full w-[6px] cursor-col-resize transition-colors duration-150 focus-visible:bg-accent focus-visible:outline-none ${
+              isResizing ? 'bg-accent' : 'hover:bg-accent/70'
+            }`}
+          />
+        </div>
       )}
 
       <main className="flex min-w-0 flex-1 flex-col bg-canvas">

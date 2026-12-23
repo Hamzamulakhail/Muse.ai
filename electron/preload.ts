@@ -39,6 +39,9 @@ const api: MuseManagerAPI = {
   setSidebarCollapsed: (collapsed: boolean): Promise<AppSnapshot> =>
     ipcRenderer.invoke('muse:set-sidebar-collapsed', collapsed),
 
+  setSidebarWidth: (width: number, persist = true): Promise<void> =>
+    ipcRenderer.invoke('muse:set-sidebar-width', { width, persist }),
+
   setLanguage: (language: AppLanguage): Promise<AppSnapshot> =>
     ipcRenderer.invoke('muse:set-language', language),
 

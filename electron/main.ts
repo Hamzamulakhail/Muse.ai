@@ -11,6 +11,7 @@ import {
 import { autoUpdater } from 'electron-updater';
 import path from 'path';
 import {
+  clampSidebarWidth,
   getPartitionName,
   MUSE_HOME_URL,
   SIDEBAR_WIDTH,
@@ -29,6 +30,7 @@ const STATE_CHANGED_CHANNEL = 'muse:state-changed';
 let mainWindow: BrowserWindow | null = null;
 let accountStore: AccountStore | null = null;
 let overlayOpen = false;
+let currentSidebarWidth = SIDEBAR_WIDTH;
 let statePushTimer: NodeJS.Timeout | null = null;
 
 /**
@@ -58,12 +60,19 @@ function isSafeHttpUrl(rawUrl: string): boolean {
   }
 }
 
-function isSafeHttpsUrl(rawUrl: string): boolean {
+function isAllowedPopupUrl(rawUrl: string): boolean {
+  if (!rawUrl || rawUrl === 'about:blank') return true;
   try {
-    return new URL(rawUrl).protocol === 'https:';
+    const protocol = new URL(rawUrl).protocol;
+    return protocol === 'https:' || protocol === 'http:';
   } catch {
     return false;
   }
+}
+
+function isAllowedNavigationUrl(rawUrl: string): boolean {
+  if (!rawUrl || rawUrl === 'about:blank') return true;
+  return isSafeHttpUrl(rawUrl);
 }
 
 function getWindowTitle(language: 'ps' | 'en'): string {
@@ -97,6 +106,7 @@ function buildSnapshot(): AppSnapshot {
       accounts: [],
       activeAccountId: null,
       sidebarCollapsed: false,
+      sidebarWidth: currentSidebarWidth,
       language: 'ps',
       viewStates: {},
       updateState: { ...updateState },
@@ -113,6 +123,7 @@ function buildSnapshot(): AppSnapshot {
     accounts: data.accounts,
     activeAccountId: data.activeAccountId,
     sidebarCollapsed: data.sidebarCollapsed,
+    sidebarWidth: currentSidebarWidth,
     language: data.language,
     viewStates,
     updateState: { ...updateState },
@@ -154,10 +165,10 @@ function assertAuthorizedSender(event: IpcMainInvokeEvent): void {
 
 function computeViewBounds(): Electron.Rectangle {
   if (!mainWindow || mainWindow.isDestroyed() || !accountStore) {
-    return { x: SIDEBAR_WIDTH, y: TOPBAR_HEIGHT, width: 800, height: 600 };
+    return { x: currentSidebarWidth, y: TOPBAR_HEIGHT, width: 800, height: 600 };
   }
   const { width, height } = mainWindow.getContentBounds();
-  const sidebarWidth = accountStore.getData().sidebarCollapsed ? 0 : SIDEBAR_WIDTH;
+  const sidebarWidth = accountStore.getData().sidebarCollapsed ? 0 : currentSidebarWidth;
   return {
     x: sidebarWidth,
     y: TOPBAR_HEIGHT,
@@ -288,45 +299,57 @@ async function openAccountView(accountId: string): Promise<void> {
   state.isLoading = true;
   state.error = null;
 
-  // Keep all HTTPS login/app popups strictly inside this account's isolated Electron partition
-  // so sign-in never jumps out to the system browser and sessions stay completely separate.
-  wc.setWindowOpenHandler(({ url }) => {
-    if (isSafeHttpsUrl(url)) {
-      return {
-        action: 'allow',
-        overrideBrowserWindowOptions: {
-          width: 520,
-          height: 680,
-          autoHideMenuBar: true,
-          parent: mainWindow ?? undefined,
-          backgroundColor: '#0F1419',
-          webPreferences: {
-            partition,
-            contextIsolation: true,
-            nodeIntegration: false,
-            sandbox: true,
-            webSecurity: true,
-            allowRunningInsecureContent: false,
-            spellcheck: false,
+  // Helper creating consistent hardened popup options bound to this account's isolated partition.
+  const buildPopupHandler =
+    () =>
+    ({ url }: { url: string }): Electron.WindowOpenHandlerResponse => {
+      // Allow about:blank / empty URL so OAuth connectors (window.open('about:blank') followed by
+      // async redirect to Google/Notion/Outlook/etc.) work cleanly inside the isolated account session.
+      if (isAllowedPopupUrl(url)) {
+        return {
+          action: 'allow',
+          overrideBrowserWindowOptions: {
+            width: 540,
+            height: 700,
+            autoHideMenuBar: true,
+            parent: mainWindow ?? undefined,
+            backgroundColor: '#0F1419',
+            title: 'Muse Multiple Accounts',
+            webPreferences: {
+              partition,
+              contextIsolation: true,
+              nodeIntegration: false,
+              sandbox: true,
+              webSecurity: true,
+              allowRunningInsecureContent: false,
+              spellcheck: false,
+            },
           },
-        },
-      };
-    }
-    return { action: 'deny' };
-  });
+        };
+      }
+      return { action: 'deny' };
+    };
 
-  wc.on('did-create-window', (popupWindow) => {
+  const attachPopupGuards = (popupWindow: BrowserWindow): void => {
     popupWindow.webContents.setWebRTCIPHandlingPolicy('disable_non_proxied_udp');
     trackPopupWindow(accountId, popupWindow);
+    popupWindow.webContents.setWindowOpenHandler(buildPopupHandler());
+    popupWindow.webContents.on('did-create-window', attachPopupGuards);
     popupWindow.webContents.on('will-navigate', (event, targetUrl) => {
-      if (!isSafeHttpUrl(targetUrl)) {
+      if (!isAllowedNavigationUrl(targetUrl)) {
         event.preventDefault();
       }
     });
-  });
+    if (!popupWindow.isDestroyed()) {
+      popupWindow.focus();
+    }
+  };
+
+  wc.setWindowOpenHandler(buildPopupHandler());
+  wc.on('did-create-window', attachPopupGuards);
 
   wc.on('will-navigate', (event, targetUrl) => {
-    if (!isSafeHttpUrl(targetUrl)) {
+    if (!isAllowedNavigationUrl(targetUrl)) {
       event.preventDefault();
     }
   });
@@ -610,6 +633,16 @@ function registerIpcHandlers(): void {
     return snapshot;
   });
 
+  ipcMain.handle('muse:set-sidebar-width', (event, payload: { width?: unknown; persist?: unknown }) => {
+    assertAuthorizedSender(event);
+    const nextWidth = clampSidebarWidth(payload?.width);
+    currentSidebarWidth = nextWidth;
+    syncViewVisibilityAndBounds();
+    if (payload?.persist && accountStore) {
+      accountStore.setSidebarWidth(nextWidth);
+    }
+  });
+
   ipcMain.handle('muse:set-language', (event, language: unknown) => {
     assertAuthorizedSender(event);
     if (!accountStore) throw new Error('Store unavailable');
@@ -734,6 +767,17 @@ function createMainWindow(): void {
     backgroundColor: '#0F1419',
     icon: process.platform === 'win32' ? iconPath : undefined,
     autoHideMenuBar: true,
+    // Removes the duplicate white native Windows title bar while keeping crisp dark window controls.
+    ...(process.platform === 'win32'
+      ? {
+          titleBarStyle: 'hidden' as const,
+          titleBarOverlay: {
+            color: '#151B23',
+            symbolColor: '#E6EDF3',
+            height: TOPBAR_HEIGHT,
+          },
+        }
+      : {}),
     webPreferences: {
       preload: path.join(__dirname, 'preload.cjs'),
       contextIsolation: true,
@@ -830,6 +874,7 @@ if (!gotSingleInstanceLock) {
   app.whenReady().then(async () => {
     app.setAppUserModelId('com.rmautomation.musemultipleaccounts');
     accountStore = new AccountStore(app.getPath('userData'));
+    currentSidebarWidth = accountStore.getData().sidebarWidth;
     // Pre-lock every saved account partition before creating any window so zero traffic leaks.
     for (const account of accountStore.getData().accounts) {
       await configureSessionSecurity(account.id, account.proxyUrl);
