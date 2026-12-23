@@ -1,6 +1,6 @@
 export const MUSE_HOME_URL = 'https://muse.ai';
 
-export const SIDEBAR_WIDTH = 272;
+export const SIDEBAR_WIDTH = 280;
 export const TOPBAR_HEIGHT = 48;
 
 export const ACCOUNT_COLORS = [
@@ -21,13 +21,15 @@ export interface Account {
   id: string;
   name: string;
   color: string;
+  /** Optional user-supplied proxy URL (http://, https://, socks4://, socks5://). Never stores credentials. */
+  proxyUrl?: string;
   createdAt: string;
   lastUsedAt: string;
 }
 
 export interface AccountViewState {
   accountId: string;
-  hasView: boolean;
+  isOpen: boolean;
   isLoading: boolean;
   canGoBack: boolean;
   canGoForward: boolean;
@@ -36,12 +38,31 @@ export interface AccountViewState {
   error: string | null;
 }
 
+export type UpdateStatus =
+  | 'idle'
+  | 'checking'
+  | 'up-to-date'
+  | 'available'
+  | 'downloading'
+  | 'downloaded'
+  | 'error'
+  | 'unavailable';
+
+export interface UpdateState {
+  status: UpdateStatus;
+  currentVersion: string;
+  latestVersion?: string;
+  percent?: number;
+  error?: string;
+}
+
 export interface AppSnapshot {
   accounts: Account[];
   activeAccountId: string | null;
   sidebarCollapsed: boolean;
   language: AppLanguage;
   viewStates: Record<string, AccountViewState>;
+  updateState: UpdateState;
   isElectron: boolean;
   appVersion: string;
 }
@@ -49,12 +70,14 @@ export interface AppSnapshot {
 export interface CreateAccountInput {
   name: string;
   color?: string;
+  proxyUrl?: string;
 }
 
-export interface RenameAccountInput {
+export interface UpdateAccountInput {
   id: string;
   name: string;
   color?: string;
+  proxyUrl?: string;
 }
 
 export interface DeleteAccountInput {
@@ -65,9 +88,13 @@ export interface DeleteAccountInput {
 export interface MuseManagerAPI {
   getState: () => Promise<AppSnapshot>;
   createAccount: (input: CreateAccountInput) => Promise<AppSnapshot>;
-  renameAccount: (input: RenameAccountInput) => Promise<AppSnapshot>;
+  renameAccount: (input: UpdateAccountInput) => Promise<AppSnapshot>;
   deleteAccount: (input: DeleteAccountInput) => Promise<AppSnapshot>;
   selectAccount: (id: string) => Promise<AppSnapshot>;
+  openAccount: (id: string) => Promise<AppSnapshot>;
+  closeAccount: (id: string) => Promise<AppSnapshot>;
+  openAllAccounts: () => Promise<AppSnapshot>;
+  closeAllAccounts: () => Promise<AppSnapshot>;
   setSidebarCollapsed: (collapsed: boolean) => Promise<AppSnapshot>;
   setLanguage: (language: AppLanguage) => Promise<AppSnapshot>;
   setOverlayOpen: (open: boolean) => Promise<void>;
@@ -76,6 +103,9 @@ export interface MuseManagerAPI {
   reload: (id: string) => Promise<void>;
   goHome: (id: string) => Promise<void>;
   openExternal: (id: string) => Promise<void>;
+  checkForUpdates: () => Promise<UpdateState>;
+  downloadUpdate: () => Promise<void>;
+  installUpdate: () => Promise<void>;
   onStateChanged: (listener: (snapshot: AppSnapshot) => void) => () => void;
 }
 

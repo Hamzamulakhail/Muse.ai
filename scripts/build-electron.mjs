@@ -40,7 +40,7 @@ async function buildMainAndPreload() {
       platform: 'node',
       format: 'cjs',
       target: 'node20',
-      external: ['electron'],
+      external: ['electron', 'electron-updater'],
       sourcemap: false,
       minify: false,
       logLevel: 'info',
@@ -60,22 +60,7 @@ async function buildMainAndPreload() {
   ]);
 }
 
-function ensureIcons() {
-  const icoPath = path.join(rootDir, 'build', 'icon.ico');
-  if (!fs.existsSync(icoPath)) {
-    const genScript = path.join(rootDir, 'scripts', 'generate-icon.mjs');
-    const result = spawnSync(process.execPath, [genScript], {
-      cwd: rootDir,
-      stdio: 'inherit',
-    });
-    if (result.status !== 0) {
-      process.exit(result.status ?? 1);
-    }
-  }
-}
-
 async function main() {
-  ensureIcons();
   if (runRenderer) {
     buildRenderer();
   }

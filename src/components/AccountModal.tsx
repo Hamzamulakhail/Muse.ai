@@ -8,15 +8,19 @@ interface AccountModalProps {
   mode: 'create' | 'rename';
   initialName?: string;
   initialColor?: string;
-  onSubmit: (name: string, color: string) => Promise<void>;
+  initialProxyUrl?: string;
+  onSubmit: (name: string, color: string, proxyUrl: string) => Promise<void>;
   onClose: () => void;
 }
+
+const ALLOWED_PROXY_SCHEMES = new Set(['http:', 'https:', 'socks4:', 'socks5:']);
 
 export function AccountModal({
   language,
   mode,
   initialName = '',
   initialColor = ACCOUNT_COLORS[0],
+  initialProxyUrl = '',
   onSubmit,
   onClose,
 }: AccountModalProps) {
@@ -25,6 +29,7 @@ export function AccountModal({
 
   const [name, setName] = useState(initialName);
   const [color, setColor] = useState(initialColor);
+  const [proxyUrl, setProxyUrl] = useState(initialProxyUrl);
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -56,10 +61,25 @@ export function AccountModal({
       setError(t.accountNameTooLong);
       return;
     }
+
+    const trimmedProxy = proxyUrl.trim();
+    if (trimmedProxy) {
+      try {
+        const parsed = new URL(trimmedProxy);
+        if (!ALLOWED_PROXY_SCHEMES.has(parsed.protocol) || !parsed.hostname) {
+          setError(t.proxyInvalid);
+          return;
+        }
+      } catch {
+        setError(t.proxyInvalid);
+        return;
+      }
+    }
+
     setError(null);
     setSubmitting(true);
     try {
-      await onSubmit(trimmed, color);
+      await onSubmit(trimmed, color, trimmedProxy);
       onClose();
     } catch (err) {
       setError(err instanceof Error ? err.message : t.genericError);
@@ -81,7 +101,7 @@ export function AccountModal({
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-[420px] rounded-xl border border-border-strong bg-surface p-6 text-ink-primary shadow-2xl"
+        className="w-full max-w-[440px] rounded-xl border border-border-strong bg-surface p-6 text-ink-primary shadow-2xl"
       >
         <div className="mb-5 flex items-center justify-between gap-3">
           <h2 id="account-modal-title" className="text-[17px] font-semibold text-ink-primary">
@@ -119,11 +139,6 @@ export function AccountModal({
               placeholder={t.accountNamePlaceholder}
               className="h-10 w-full rounded-lg border border-border-strong bg-canvas px-3 text-[14px] text-ink-primary placeholder:text-ink-muted transition-colors duration-150 focus:border-accent focus:outline-none"
             />
-            {error && (
-              <p role="alert" className="text-[12.5px] text-danger">
-                {error}
-              </p>
-            )}
           </div>
 
           <div className="flex flex-col gap-2.5">
@@ -151,6 +166,34 @@ export function AccountModal({
               })}
             </div>
           </div>
+
+          <div className="flex flex-col gap-2">
+            <label
+              htmlFor="account-proxy-input"
+              className="text-[13px] font-medium text-ink-secondary"
+            >
+              {t.proxyLabel}
+            </label>
+            <input
+              id="account-proxy-input"
+              type="text"
+              dir="ltr"
+              value={proxyUrl}
+              onChange={(e) => {
+                setProxyUrl(e.target.value);
+                if (error) setError(null);
+              }}
+              placeholder={t.proxyPlaceholder}
+              className="h-10 w-full rounded-lg border border-border-subtle bg-canvas px-3 font-mono text-[12.5px] text-ink-primary placeholder:text-ink-muted transition-colors duration-150 focus:border-accent focus:outline-none"
+            />
+            <p className="text-[11.5px] leading-relaxed text-ink-muted">{t.proxyHint}</p>
+          </div>
+
+          {error && (
+            <p role="alert" className="text-[12.5px] text-danger">
+              {error}
+            </p>
+          )}
 
           <div className="mt-1 flex items-center justify-end gap-2.5 pt-2">
             <button

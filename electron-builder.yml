@@ -1,6 +1,6 @@
-appId: com.museaccounts.manager
-productName: MuseAccounts
-copyright: Copyright © 2026
+appId: com.rmautomation.musemultipleaccounts
+productName: Muse Multiple Accounts
+copyright: Copyright © 2026 RM Automation
 
 directories:
   output: release
@@ -15,9 +15,15 @@ files:
 
 asar: true
 
+publish:
+  - provider: github
+    owner: Hamzamulakhail
+    repo: Muse.ai
+    releaseType: release
+
 win:
   icon: build/icon.ico
-  artifactName: Muse-Accounts-Setup-${version}.${ext}
+  artifactName: Muse-Multiple-Accounts-Setup-${version}.${ext}
   target:
     - target: nsis
       arch:
@@ -30,7 +36,7 @@ nsis:
   allowToChangeInstallationDirectory: true
   createDesktopShortcut: true
   createStartMenuShortcut: true
-  shortcutName: Muse Accounts
+  shortcutName: Muse Multiple Accounts
   deleteAppDataOnUninstall: false
   installerIcon: build/icon.ico
   uninstallerIcon: build/icon.ico

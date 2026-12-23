@@ -4,6 +4,7 @@ import {
   ExternalLink,
   Home,
   PanelLeftOpen,
+  Power,
   RotateCw,
 } from 'lucide-react';
 import { getStrings, getTextDir } from '../lib/i18n';
@@ -21,6 +22,8 @@ interface TopToolbarProps {
   viewState?: AccountViewState;
   isElectron: boolean;
   onExpandSidebar: () => void;
+  onOpenAccount: () => void;
+  onCloseAccount: () => void;
   onBack: () => void;
   onForward: () => void;
   onReload: () => void;
@@ -44,6 +47,8 @@ export function TopToolbar({
   viewState,
   isElectron,
   onExpandSidebar,
+  onOpenAccount,
+  onCloseAccount,
   onBack,
   onForward,
   onReload,
@@ -54,9 +59,10 @@ export function TopToolbar({
   const dir = getTextDir(language);
   const isRtl = dir === 'rtl';
 
-  const canBack = Boolean(isElectron && viewState?.canGoBack);
-  const canForward = Boolean(isElectron && viewState?.canGoForward);
-  const isLoading = Boolean(viewState?.isLoading);
+  const isOpen = Boolean(viewState?.isOpen);
+  const canBack = Boolean(isElectron && isOpen && viewState?.canGoBack);
+  const canForward = Boolean(isElectron && isOpen && viewState?.canGoForward);
+  const isLoading = Boolean(isOpen && viewState?.isLoading);
   const host = formatHost(viewState?.url);
 
   const BackIcon = isRtl ? ArrowRight : ArrowLeft;
@@ -86,7 +92,7 @@ export function TopToolbar({
             <span
               aria-hidden="true"
               style={{ backgroundColor: activeAccount.color }}
-              className="h-2.5 w-2.5 shrink-0 rounded-full"
+              className={`h-2.5 w-2.5 shrink-0 rounded-full ${isOpen ? 'opacity-100' : 'opacity-50'}`}
             />
             <span className="truncate text-[14px] font-semibold text-ink-primary">
               {activeAccount.name}
@@ -94,8 +100,13 @@ export function TopToolbar({
             <span aria-hidden="true" className="text-ink-muted">
               ·
             </span>
-            <span dir="ltr" className="truncate font-mono text-[12px] text-ink-muted">
-              {host}
+            <span
+              dir={isOpen ? 'ltr' : dir}
+              className={`truncate text-[12px] ${
+                isOpen ? 'font-mono text-ink-muted' : 'text-ink-muted'
+              }`}
+            >
+              {isOpen ? host : t.statusClosed}
             </span>
             {isLoading && (
               <>
@@ -115,64 +126,78 @@ export function TopToolbar({
         )}
       </div>
 
-      {/* View navigation controls */}
+      {/* View navigation & power controls */}
       {activeAccount && (
         <div className="flex shrink-0 items-center gap-1">
-          <button
-            type="button"
-            onClick={onBack}
-            disabled={!canBack}
-            title={t.back}
-            aria-label={t.back}
-            className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-ink-secondary transition-colors duration-150 hover:bg-surface-hover hover:text-ink-primary disabled:cursor-not-allowed disabled:opacity-35 disabled:hover:bg-transparent focus-visible:outline-2 focus-visible:outline-accent"
-          >
-            <BackIcon className="h-4 w-4" />
-          </button>
-          <button
-            type="button"
-            onClick={onForward}
-            disabled={!canForward}
-            title={t.forward}
-            aria-label={t.forward}
-            className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-ink-secondary transition-colors duration-150 hover:bg-surface-hover hover:text-ink-primary disabled:cursor-not-allowed disabled:opacity-35 disabled:hover:bg-transparent focus-visible:outline-2 focus-visible:outline-accent"
-          >
-            <ForwardIcon className="h-4 w-4" />
-          </button>
-          <button
-            type="button"
-            onClick={onReload}
-            disabled={!isElectron}
-            title={t.reload}
-            aria-label={t.reload}
-            className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-ink-secondary transition-colors duration-150 hover:bg-surface-hover hover:text-ink-primary disabled:cursor-not-allowed disabled:opacity-35 disabled:hover:bg-transparent focus-visible:outline-2 focus-visible:outline-accent"
-          >
-            <RotateCw className={`h-3.5 w-3.5 ${isLoading ? 'animate-spin' : ''}`} />
-          </button>
-          <button
-            type="button"
-            onClick={onHome}
-            disabled={!isElectron}
-            title={t.home}
-            aria-label={t.home}
-            className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-ink-secondary transition-colors duration-150 hover:bg-surface-hover hover:text-ink-primary disabled:cursor-not-allowed disabled:opacity-35 disabled:hover:bg-transparent focus-visible:outline-2 focus-visible:outline-accent"
-          >
-            <Home className="h-4 w-4" />
-          </button>
-          {isElectron && (
+          {isOpen && (
             <>
-              <span aria-hidden="true" className="mx-1 h-4 w-px bg-border-subtle" />
               <button
                 type="button"
-                onClick={onOpenExternal}
-                title={t.openInBrowser}
-                aria-label={t.openInBrowser}
-                className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-md px-2.5 text-[12px] font-medium whitespace-nowrap text-ink-secondary transition-colors duration-150 hover:bg-surface-hover hover:text-ink-primary focus-visible:outline-2 focus-visible:outline-accent"
+                onClick={onBack}
+                disabled={!canBack}
+                title={t.back}
+                aria-label={t.back}
+                className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-ink-secondary transition-colors duration-150 hover:bg-surface-hover hover:text-ink-primary disabled:cursor-not-allowed disabled:opacity-35 disabled:hover:bg-transparent focus-visible:outline-2 focus-visible:outline-accent"
               >
-                <ExternalLink className="h-3.5 w-3.5" />
-                <span className="hidden sm:inline">{t.openInBrowser}</span>
+                <BackIcon className="h-4 w-4" />
               </button>
+              <button
+                type="button"
+                onClick={onForward}
+                disabled={!canForward}
+                title={t.forward}
+                aria-label={t.forward}
+                className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-ink-secondary transition-colors duration-150 hover:bg-surface-hover hover:text-ink-primary disabled:cursor-not-allowed disabled:opacity-35 disabled:hover:bg-transparent focus-visible:outline-2 focus-visible:outline-accent"
+              >
+                <ForwardIcon className="h-4 w-4" />
+              </button>
+              <button
+                type="button"
+                onClick={onReload}
+                disabled={!isElectron}
+                title={t.reload}
+                aria-label={t.reload}
+                className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-ink-secondary transition-colors duration-150 hover:bg-surface-hover hover:text-ink-primary disabled:cursor-not-allowed disabled:opacity-35 disabled:hover:bg-transparent focus-visible:outline-2 focus-visible:outline-accent"
+              >
+                <RotateCw className={`h-3.5 w-3.5 ${isLoading ? 'animate-spin' : ''}`} />
+              </button>
+              <button
+                type="button"
+                onClick={onHome}
+                disabled={!isElectron}
+                title={t.home}
+                aria-label={t.home}
+                className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-ink-secondary transition-colors duration-150 hover:bg-surface-hover hover:text-ink-primary disabled:cursor-not-allowed disabled:opacity-35 disabled:hover:bg-transparent focus-visible:outline-2 focus-visible:outline-accent"
+              >
+                <Home className="h-4 w-4" />
+              </button>
+              {isElectron && (
+                <button
+                  type="button"
+                  onClick={onOpenExternal}
+                  title={t.openInBrowser}
+                  aria-label={t.openInBrowser}
+                  className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-ink-secondary transition-colors duration-150 hover:bg-surface-hover hover:text-ink-primary focus-visible:outline-2 focus-visible:outline-accent"
+                >
+                  <ExternalLink className="h-3.5 w-3.5" />
+                </button>
+              )}
+              <span aria-hidden="true" className="mx-1 h-4 w-px bg-border-subtle" />
             </>
           )}
+
+          <button
+            type="button"
+            onClick={isOpen ? onCloseAccount : onOpenAccount}
+            className={`inline-flex h-8 shrink-0 items-center gap-1.5 rounded-md border px-2.5 text-[12px] font-medium whitespace-nowrap transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-accent ${
+              isOpen
+                ? 'border-border-strong bg-canvas text-ink-secondary hover:border-danger/70 hover:text-danger'
+                : 'border-accent/60 bg-accent text-white hover:bg-accent-hover'
+            }`}
+          >
+            <Power className="h-3.5 w-3.5 shrink-0" />
+            <span>{isOpen ? t.closeAccount : t.openAccount}</span>
+          </button>
         </div>
       )}
 

@@ -1,7 +1,19 @@
 import { useMemo, useState } from 'react';
-import { Globe, PanelLeftClose, Pencil, Plus, Search, Trash2, X } from 'lucide-react';
+import {
+  ArrowUpCircle,
+  Globe,
+  PanelLeftClose,
+  Pencil,
+  Play,
+  Plus,
+  Power,
+  Search,
+  Square,
+  Trash2,
+  X,
+} from 'lucide-react';
 import { getStrings, getTextDir } from '../lib/i18n';
-import type { Account, AccountViewState, AppLanguage } from '../types/account';
+import type { Account, AccountViewState, AppLanguage, UpdateState } from '../types/account';
 import { BrandMark } from './BrandMark';
 
 interface AccountSidebarProps {
@@ -9,12 +21,19 @@ interface AccountSidebarProps {
   accounts: Account[];
   activeAccountId: string | null;
   viewStates: Record<string, AccountViewState>;
+  updateState: UpdateState;
+  appVersion: string;
   onSelect: (id: string) => void;
+  onOpenAccount: (id: string) => void;
+  onCloseAccount: (id: string) => void;
+  onOpenAll: () => void;
+  onCloseAll: () => void;
   onAdd: () => void;
-  onRename: (account: Account) => void;
+  onEdit: (account: Account) => void;
   onDelete: (account: Account) => void;
   onCollapse: () => void;
   onLanguageChange: (language: AppLanguage) => void;
+  onOpenUpdates: () => void;
 }
 
 function getInitials(name: string, language: AppLanguage): string {
@@ -32,11 +51,10 @@ function getInitials(name: string, language: AppLanguage): string {
 
 function getAccountStateLabel(language: AppLanguage, viewState?: AccountViewState): string {
   const t = getStrings(language);
-  if (!viewState) return t.statusIdle;
+  if (!viewState || !viewState.isOpen) return t.statusClosed;
   if (viewState.error) return t.statusError;
   if (viewState.isLoading) return t.statusLoading;
-  if (viewState.hasView) return t.statusOpen;
-  return t.statusIdle;
+  return t.statusOpen;
 }
 
 export function AccountSidebar({
@@ -44,16 +62,33 @@ export function AccountSidebar({
   accounts,
   activeAccountId,
   viewStates,
+  updateState,
+  appVersion,
   onSelect,
+  onOpenAccount,
+  onCloseAccount,
+  onOpenAll,
+  onCloseAll,
   onAdd,
-  onRename,
+  onEdit,
   onDelete,
   onCollapse,
   onLanguageChange,
+  onOpenUpdates,
 }: AccountSidebarProps) {
   const [query, setQuery] = useState('');
   const t = getStrings(language);
   const dir = getTextDir(language);
+
+  const openCount = useMemo(
+    () => accounts.reduce((acc, item) => acc + (viewStates[item.id]?.isOpen ? 1 : 0), 0),
+    [accounts, viewStates],
+  );
+
+  const hasClosedAccounts = openCount < accounts.length;
+  const hasOpenAccounts = openCount > 0;
+  const hasUpdateReady =
+    updateState.status === 'available' || updateState.status === 'downloaded';
 
   const filteredAccounts = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -65,13 +100,13 @@ export function AccountSidebar({
     <aside
       dir={dir}
       aria-label={t.accountsHeading}
-      className="flex h-full w-[272px] shrink-0 flex-col border-r border-border-subtle bg-surface text-ink-primary select-none"
+      className="flex h-full w-[280px] shrink-0 flex-col border-r border-border-subtle bg-surface text-ink-primary select-none"
     >
       {/* Top header */}
       <div className="flex h-[48px] shrink-0 items-center justify-between gap-2 border-b border-border-subtle px-3.5">
         <div className="flex min-w-0 items-center gap-2.5">
-          <BrandMark size={24} />
-          <h1 className="truncate text-[15px] font-semibold leading-none text-ink-primary">
+          <BrandMark size={28} />
+          <h1 className="truncate text-[13.5px] font-semibold leading-none text-ink-primary">
             {t.appName}
           </h1>
         </div>
@@ -86,8 +121,8 @@ export function AccountSidebar({
         </button>
       </div>
 
-      {/* Add account action + optional search */}
-      <div className="flex shrink-0 flex-col gap-2.5 px-3.5 pt-3.5 pb-2.5">
+      {/* Primary actions */}
+      <div className="flex shrink-0 flex-col gap-2 px-3.5 pt-3 pb-2">
         <button
           type="button"
           onClick={onAdd}
@@ -97,11 +132,34 @@ export function AccountSidebar({
           <span>{t.newAccount}</span>
         </button>
 
+        {accounts.length > 0 && (
+          <div className="grid grid-cols-2 gap-1.5">
+            <button
+              type="button"
+              onClick={onOpenAll}
+              disabled={!hasClosedAccounts}
+              className="inline-flex h-8 items-center justify-center gap-1.5 rounded-md border border-border-subtle bg-canvas px-2 text-[12px] font-medium whitespace-nowrap text-ink-secondary transition-colors duration-150 hover:border-border-strong hover:text-ink-primary disabled:cursor-not-allowed disabled:opacity-40 focus-visible:outline-2 focus-visible:outline-accent"
+            >
+              <Play className="h-3 w-3 shrink-0" />
+              <span>{t.openAll}</span>
+            </button>
+            <button
+              type="button"
+              onClick={onCloseAll}
+              disabled={!hasOpenAccounts}
+              className="inline-flex h-8 items-center justify-center gap-1.5 rounded-md border border-border-subtle bg-canvas px-2 text-[12px] font-medium whitespace-nowrap text-ink-secondary transition-colors duration-150 hover:border-danger/60 hover:text-danger disabled:cursor-not-allowed disabled:opacity-40 focus-visible:outline-2 focus-visible:outline-danger"
+            >
+              <Square className="h-3 w-3 shrink-0" />
+              <span>{t.closeAll}</span>
+            </button>
+          </div>
+        )}
+
         {accounts.length >= 2 && (
-          <div className="relative">
+          <div className="relative pt-0.5">
             <Search
               aria-hidden="true"
-              className="pointer-events-none absolute top-1/2 start-2.5 h-3.5 w-3.5 -translate-y-1/2 text-ink-muted"
+              className="pointer-events-none absolute top-[54%] start-2.5 h-3.5 w-3.5 -translate-y-1/2 text-ink-muted"
             />
             <input
               type="text"
@@ -117,7 +175,7 @@ export function AccountSidebar({
                 onClick={() => setQuery('')}
                 aria-label={t.clearSearch}
                 title={t.clearSearch}
-                className="absolute top-1/2 end-1.5 inline-flex h-5 w-5 -translate-y-1/2 items-center justify-center rounded text-ink-muted hover:text-ink-primary"
+                className="absolute top-[54%] end-1.5 inline-flex h-5 w-5 -translate-y-1/2 items-center justify-center rounded text-ink-muted hover:text-ink-primary"
               >
                 <X className="h-3.5 w-3.5" />
               </button>
@@ -130,7 +188,7 @@ export function AccountSidebar({
       {accounts.length > 0 && (
         <div className="flex shrink-0 items-center justify-between px-4 py-1.5 text-[11.5px] text-ink-muted">
           <span>{t.accountsHeading}</span>
-          <span className="tabular-nums">{t.accountsCount(accounts.length)}</span>
+          <span className="tabular-nums">{t.openCount(openCount, accounts.length)}</span>
         </div>
       )}
 
@@ -152,6 +210,7 @@ export function AccountSidebar({
             {filteredAccounts.map((account) => {
               const isActive = account.id === activeAccountId;
               const viewState = viewStates[account.id];
+              const isOpen = Boolean(viewState?.isOpen);
               const stateLabel = getAccountStateLabel(language, viewState);
 
               return (
@@ -172,7 +231,9 @@ export function AccountSidebar({
                     <span
                       aria-hidden="true"
                       style={{ backgroundColor: account.color }}
-                      className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-[12px] font-semibold text-white"
+                      className={`inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-[12px] font-semibold text-white transition-opacity ${
+                        isOpen ? 'opacity-100' : 'opacity-65'
+                      }`}
                     >
                       {getInitials(account.name, language)}
                     </span>
@@ -186,30 +247,53 @@ export function AccountSidebar({
                       </span>
                       <span
                         className={`truncate text-[11px] leading-tight ${
-                          viewState?.error ? 'text-danger' : 'text-ink-muted'
+                          viewState?.error
+                            ? 'text-danger'
+                            : isOpen
+                              ? 'text-[#38BDF8]'
+                              : 'text-ink-muted'
                         }`}
                       >
                         {stateLabel}
+                        {account.proxyUrl ? ' · Proxy' : ''}
                       </span>
                     </span>
                   </button>
 
-                  <div
-                    className={`flex shrink-0 items-center gap-0.5 transition-opacity duration-150 ${
-                      isActive
-                        ? 'opacity-100'
-                        : 'opacity-0 group-hover:opacity-100 group-focus-within:opacity-100'
-                    }`}
-                  >
+                  <div className="flex shrink-0 items-center gap-0.5">
                     <button
                       type="button"
                       onClick={(e) => {
                         e.stopPropagation();
-                        onRename(account);
+                        if (isOpen) {
+                          onCloseAccount(account.id);
+                        } else {
+                          onOpenAccount(account.id);
+                        }
+                      }}
+                      title={isOpen ? t.closeAccount : t.openAccount}
+                      aria-label={`${isOpen ? t.closeAccount : t.openAccount}: ${account.name}`}
+                      className={`inline-flex h-7 w-7 items-center justify-center rounded transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-accent ${
+                        isOpen
+                          ? 'text-[#38BDF8] hover:bg-danger-bg/50 hover:text-danger'
+                          : 'text-ink-muted hover:bg-surface-hover hover:text-[#38BDF8]'
+                      }`}
+                    >
+                      <Power className="h-3.5 w-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onEdit(account);
                       }}
                       title={t.rename}
                       aria-label={`${t.rename}: ${account.name}`}
-                      className="inline-flex h-7 w-7 items-center justify-center rounded text-ink-muted transition-colors duration-150 hover:bg-surface-hover hover:text-ink-primary focus-visible:outline-2 focus-visible:outline-accent"
+                      className={`inline-flex h-7 w-7 items-center justify-center rounded text-ink-muted transition-opacity duration-150 hover:bg-surface-hover hover:text-ink-primary focus-visible:outline-2 focus-visible:outline-accent ${
+                        isActive
+                          ? 'opacity-100'
+                          : 'opacity-0 group-hover:opacity-100 group-focus-within:opacity-100'
+                      }`}
                     >
                       <Pencil className="h-3.5 w-3.5" />
                     </button>
@@ -221,7 +305,11 @@ export function AccountSidebar({
                       }}
                       title={t.delete}
                       aria-label={`${t.delete}: ${account.name}`}
-                      className="inline-flex h-7 w-7 items-center justify-center rounded text-ink-muted transition-colors duration-150 hover:bg-danger-bg/50 hover:text-danger focus-visible:outline-2 focus-visible:outline-danger"
+                      className={`inline-flex h-7 w-7 items-center justify-center rounded text-ink-muted transition-opacity duration-150 hover:bg-danger-bg/50 hover:text-danger focus-visible:outline-2 focus-visible:outline-danger ${
+                        isActive
+                          ? 'opacity-100'
+                          : 'opacity-0 group-hover:opacity-100 group-focus-within:opacity-100'
+                      }`}
                     >
                       <Trash2 className="h-3.5 w-3.5" />
                     </button>
@@ -233,8 +321,28 @@ export function AccountSidebar({
         )}
       </nav>
 
-      {/* Language switcher + quiet privacy footer */}
+      {/* Footer: Updates + Language switcher + privacy note */}
       <footer className="flex shrink-0 flex-col gap-2.5 border-t border-border-subtle px-3.5 py-3">
+        <button
+          type="button"
+          onClick={onOpenUpdates}
+          className={`inline-flex h-8 w-full items-center justify-between gap-2 rounded-md border px-2.5 text-[12px] font-medium whitespace-nowrap transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-accent ${
+            hasUpdateReady
+              ? 'border-accent/60 bg-accent/10 text-ink-primary hover:bg-accent/20'
+              : 'border-border-subtle bg-canvas text-ink-secondary hover:border-border-strong hover:text-ink-primary'
+          }`}
+        >
+          <span className="inline-flex items-center gap-1.5">
+            <ArrowUpCircle
+              className={`h-3.5 w-3.5 shrink-0 ${hasUpdateReady ? 'text-accent' : ''}`}
+            />
+            <span>{t.checkForUpdates}</span>
+          </span>
+          <span dir="ltr" className="font-mono text-[11px] text-ink-muted tabular-nums">
+            v{appVersion}
+          </span>
+        </button>
+
         <div className="flex items-center justify-between gap-2">
           <span className="inline-flex items-center gap-1.5 text-[11.5px] text-ink-muted">
             <Globe className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />

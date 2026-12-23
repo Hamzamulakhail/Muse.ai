@@ -1,4 +1,4 @@
-import { AlertCircle, ExternalLink, Plus, RotateCw, ShieldCheck } from 'lucide-react';
+import { AlertCircle, ExternalLink, Plus, Power, RotateCw, ShieldCheck } from 'lucide-react';
 import { getStrings, getTextDir } from '../lib/i18n';
 import {
   getPartitionName,
@@ -16,6 +16,7 @@ interface EmptyWorkspaceProps {
   viewState?: AccountViewState;
   isElectron: boolean;
   onAddAccount: () => void;
+  onOpenAccount: () => void;
   onReload: () => void;
   onOpenExternal: () => void;
 }
@@ -27,11 +28,13 @@ export function EmptyWorkspace({
   viewState,
   isElectron,
   onAddAccount,
+  onOpenAccount,
   onReload,
   onOpenExternal,
 }: EmptyWorkspaceProps) {
   const t = getStrings(language);
   const dir = getTextDir(language);
+  const isOpen = Boolean(viewState?.isOpen);
 
   if (!hasAccounts) {
     return (
@@ -40,7 +43,7 @@ export function EmptyWorkspace({
         className="flex min-h-0 flex-1 items-center justify-center bg-canvas px-8 py-12"
       >
         <div className="flex max-w-[440px] flex-col items-center text-center">
-          <BrandMark size={48} />
+          <BrandMark size={84} />
           <h2 className="mt-5 text-[22px] font-semibold leading-snug text-ink-primary [text-wrap:balance]">
             {t.emptyAccountsTitle}
           </h2>
@@ -56,6 +59,54 @@ export function EmptyWorkspace({
             <span>{t.addFirstAccount}</span>
           </button>
           <p className="mt-6 text-[12px] text-ink-muted">{t.shortcutsHint}</p>
+        </div>
+      </div>
+    );
+  }
+
+  // Account is explicitly CLOSED (zero internet / IP access until opened)
+  if (activeAccount && !isOpen) {
+    return (
+      <div
+        dir={dir}
+        className="flex min-h-0 flex-1 items-center justify-center bg-canvas px-8 py-12"
+      >
+        <div className="flex w-full max-w-[480px] flex-col items-center rounded-xl border border-border-subtle bg-surface p-8 text-center">
+          <BrandMark size={64} />
+          <h2 className="mt-5 text-[19px] font-semibold text-ink-primary">
+            {activeAccount.name} — {t.closedAccountTitle}
+          </h2>
+          <p className="mt-2.5 text-[13.5px] leading-relaxed text-ink-secondary">
+            {t.closedAccountBody}
+          </p>
+
+          <dl className="mt-5 flex w-full flex-col gap-2 border-y border-border-subtle py-3.5 text-[12.5px]">
+            <div className="flex items-center justify-between gap-4">
+              <dt className="text-ink-muted">{t.previewSessionLabel}</dt>
+              <dd dir="ltr" className="truncate font-mono text-[12px] text-ink-secondary">
+                {getPartitionName(activeAccount.id)}
+              </dd>
+            </div>
+            {activeAccount.proxyUrl && (
+              <div className="flex items-center justify-between gap-4">
+                <dt className="text-ink-muted">{t.previewProxyLabel}</dt>
+                <dd dir="ltr" className="truncate font-mono text-[12px] text-ink-secondary">
+                  {activeAccount.proxyUrl}
+                </dd>
+              </div>
+            )}
+          </dl>
+
+          <button
+            type="button"
+            onClick={onOpenAccount}
+            className="mt-6 inline-flex h-10 items-center justify-center gap-2 rounded-lg bg-accent px-6 text-[14px] font-semibold whitespace-nowrap text-white transition-colors duration-150 hover:bg-accent-hover active:bg-accent-pressed focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+          >
+            <Power className="h-4 w-4" />
+            <span>{t.openAccount}</span>
+          </button>
+
+          <p className="mt-4 text-[12px] leading-relaxed text-ink-muted">{t.closedAccountHint}</p>
         </div>
       </div>
     );
@@ -97,7 +148,7 @@ export function EmptyWorkspace({
     );
   }
 
-  if (!isElectron && activeAccount) {
+  if (!isElectron && activeAccount && isOpen) {
     return (
       <div
         dir={dir}

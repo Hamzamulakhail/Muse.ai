@@ -8,10 +8,11 @@ import {
   type CreateAccountInput,
   type DeleteAccountInput,
   type MuseManagerAPI,
-  type RenameAccountInput,
+  type UpdateAccountInput,
+  type UpdateState,
 } from '../types/account';
 
-const STORAGE_KEY = 'muse-accounts-preview-v1';
+const STORAGE_KEY = 'muse-multiple-accounts-preview-v2';
 
 interface PreviewStorage {
   accounts: Account[];
@@ -25,6 +26,17 @@ function generateId(): string {
     return crypto.randomUUID();
   }
   return `acc-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+}
+
+function sanitizePreviewProxy(raw?: string): string {
+  const trimmed = (raw ?? '').trim();
+  if (!trimmed) return '';
+  const parsed = new URL(trimmed);
+  if (!['http:', 'https:', 'socks4:', 'socks5:'].includes(parsed.protocol)) {
+    throw new Error('Only http://, https://, socks4://, and socks5:// proxies are supported.');
+  }
+  const portPart = parsed.port ? `:${parsed.port}` : '';
+  return `${parsed.protocol}//${parsed.hostname}${portPart}`;
 }
 
 function loadStorage(): PreviewStorage {
@@ -60,20 +72,20 @@ function saveStorage(data: PreviewStorage): void {
 }
 
 /**
- * Browser-only adapter used solely when viewing the UI outside Electron (e.g. web preview).
- * Inside the Electron desktop app, window.museManager (backed by real WebContentsView instances)
- * is used exclusively.
+ * Browser-only adapter used solely when viewing the UI outside Electron.
  */
 export function createBrowserPreviewAPI(): MuseManagerAPI {
   let state = loadStorage();
+  const openIds = new Set<string>();
   const listeners = new Set<(snapshot: AppSnapshot) => void>();
+  let updateState: UpdateState = { status: 'unavailable', currentVersion: '1.1.0' };
 
   const buildSnapshot = (): AppSnapshot => {
     const viewStates: Record<string, AccountViewState> = {};
     for (const acc of state.accounts) {
       viewStates[acc.id] = {
         accountId: acc.id,
-        hasView: acc.id === state.activeAccountId,
+        isOpen: openIds.has(acc.id),
         isLoading: false,
         canGoBack: false,
         canGoForward: false,
@@ -88,8 +100,9 @@ export function createBrowserPreviewAPI(): MuseManagerAPI {
       sidebarCollapsed: state.sidebarCollapsed,
       language: state.language,
       viewStates,
+      updateState: { ...updateState },
       isElectron: false,
-      appVersion: '1.0.0',
+      appVersion: '1.1.0',
     };
   };
 
@@ -105,12 +118,14 @@ export function createBrowserPreviewAPI(): MuseManagerAPI {
 
     createAccount: async (input: CreateAccountInput) => {
       const name = input.name.trim();
-      if (!name) throw new Error('مهرباني وکړئ د حساب نوم ولیکئ.');
+      if (!name) throw new Error('Please enter an account name.');
+      const proxyUrl = sanitizePreviewProxy(input.proxyUrl);
       const now = new Date().toISOString();
       const account: Account = {
         id: generateId(),
         name: name.slice(0, 60),
         color: input.color ?? ACCOUNT_COLORS[state.accounts.length % ACCOUNT_COLORS.length],
+        ...(proxyUrl ? { proxyUrl } : {}),
         createdAt: now,
         lastUsedAt: now,
       };
@@ -122,16 +137,26 @@ export function createBrowserPreviewAPI(): MuseManagerAPI {
       return emit();
     },
 
-    renameAccount: async (input: RenameAccountInput) => {
+    renameAccount: async (input: UpdateAccountInput) => {
       const name = input.name.trim();
-      if (!name) throw new Error('مهرباني وکړئ د حساب نوم ولیکئ.');
+      if (!name) throw new Error('Please enter an account name.');
+      const proxyUrl =
+        input.proxyUrl !== undefined ? sanitizePreviewProxy(input.proxyUrl) : undefined;
       state = {
         ...state,
-        accounts: state.accounts.map((acc) =>
-          acc.id === input.id
-            ? { ...acc, name: name.slice(0, 60), color: input.color ?? acc.color }
-            : acc,
-        ),
+        accounts: state.accounts.map((acc) => {
+          if (acc.id !== input.id) return acc;
+          const next: Account = {
+            ...acc,
+            name: name.slice(0, 60),
+            color: input.color ?? acc.color,
+          };
+          if (proxyUrl !== undefined) {
+            if (proxyUrl) next.proxyUrl = proxyUrl;
+            else delete next.proxyUrl;
+          }
+          return next;
+        }),
       };
       return emit();
     },
@@ -139,6 +164,7 @@ export function createBrowserPreviewAPI(): MuseManagerAPI {
     deleteAccount: async (input: DeleteAccountInput) => {
       const idx = state.accounts.findIndex((a) => a.id === input.id);
       if (idx === -1) return buildSnapshot();
+      openIds.delete(input.id);
       const nextAccounts = state.accounts.filter((a) => a.id !== input.id);
       let nextActive = state.activeAccountId;
       if (nextActive === input.id) {
@@ -153,8 +179,7 @@ export function createBrowserPreviewAPI(): MuseManagerAPI {
     },
 
     selectAccount: async (id: string) => {
-      const exists = state.accounts.some((a) => a.id === id);
-      if (!exists) return buildSnapshot();
+      if (!state.accounts.some((a) => a.id === id)) return buildSnapshot();
       state = {
         ...state,
         accounts: state.accounts.map((acc) =>
@@ -162,6 +187,34 @@ export function createBrowserPreviewAPI(): MuseManagerAPI {
         ),
         activeAccountId: id,
       };
+      return emit();
+    },
+
+    openAccount: async (id: string) => {
+      if (!state.accounts.some((a) => a.id === id)) return buildSnapshot();
+      openIds.add(id);
+      state = {
+        ...state,
+        activeAccountId: id,
+      };
+      return emit();
+    },
+
+    closeAccount: async (id: string) => {
+      openIds.delete(id);
+      return emit();
+    },
+
+    openAllAccounts: async () => {
+      for (const acc of state.accounts) openIds.add(acc.id);
+      if (!state.activeAccountId && state.accounts[0]) {
+        state = { ...state, activeAccountId: state.accounts[0].id };
+      }
+      return emit();
+    },
+
+    closeAllAccounts: async () => {
+      openIds.clear();
       return emit();
     },
 
@@ -175,21 +228,20 @@ export function createBrowserPreviewAPI(): MuseManagerAPI {
       return emit();
     },
 
-    setOverlayOpen: async () => {
-      // No native WebContentsView in browser preview.
-    },
-
+    setOverlayOpen: async () => {},
     goBack: async () => {},
     goForward: async () => {},
     reload: async () => {},
     goHome: async () => {},
-    openExternal: async () => {
-      const anchor = document.createElement('a');
-      anchor.href = MUSE_HOME_URL;
-      anchor.target = '_blank';
-      anchor.rel = 'noopener noreferrer';
-      anchor.click();
+    openExternal: async () => {},
+
+    checkForUpdates: async () => {
+      updateState = { status: 'unavailable', currentVersion: '1.1.0' };
+      emit();
+      return updateState;
     },
+    downloadUpdate: async () => {},
+    installUpdate: async () => {},
 
     onStateChanged: (listener) => {
       listeners.add(listener);

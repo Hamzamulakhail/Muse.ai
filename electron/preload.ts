@@ -5,7 +5,8 @@ import type {
   CreateAccountInput,
   DeleteAccountInput,
   MuseManagerAPI,
-  RenameAccountInput,
+  UpdateAccountInput,
+  UpdateState,
 } from '../src/types/account';
 
 const STATE_CHANGED_CHANNEL = 'muse:state-changed';
@@ -16,7 +17,7 @@ const api: MuseManagerAPI = {
   createAccount: (input: CreateAccountInput): Promise<AppSnapshot> =>
     ipcRenderer.invoke('muse:create-account', input),
 
-  renameAccount: (input: RenameAccountInput): Promise<AppSnapshot> =>
+  renameAccount: (input: UpdateAccountInput): Promise<AppSnapshot> =>
     ipcRenderer.invoke('muse:rename-account', input),
 
   deleteAccount: (input: DeleteAccountInput): Promise<AppSnapshot> =>
@@ -24,6 +25,16 @@ const api: MuseManagerAPI = {
 
   selectAccount: (id: string): Promise<AppSnapshot> =>
     ipcRenderer.invoke('muse:select-account', id),
+
+  openAccount: (id: string): Promise<AppSnapshot> =>
+    ipcRenderer.invoke('muse:open-account', id),
+
+  closeAccount: (id: string): Promise<AppSnapshot> =>
+    ipcRenderer.invoke('muse:close-account', id),
+
+  openAllAccounts: (): Promise<AppSnapshot> => ipcRenderer.invoke('muse:open-all-accounts'),
+
+  closeAllAccounts: (): Promise<AppSnapshot> => ipcRenderer.invoke('muse:close-all-accounts'),
 
   setSidebarCollapsed: (collapsed: boolean): Promise<AppSnapshot> =>
     ipcRenderer.invoke('muse:set-sidebar-collapsed', collapsed),
@@ -43,6 +54,12 @@ const api: MuseManagerAPI = {
   goHome: (id: string): Promise<void> => ipcRenderer.invoke('muse:view-home', id),
 
   openExternal: (id: string): Promise<void> => ipcRenderer.invoke('muse:view-open-external', id),
+
+  checkForUpdates: (): Promise<UpdateState> => ipcRenderer.invoke('muse:check-updates'),
+
+  downloadUpdate: (): Promise<void> => ipcRenderer.invoke('muse:download-update'),
+
+  installUpdate: (): Promise<void> => ipcRenderer.invoke('muse:install-update'),
 
   onStateChanged: (listener: (snapshot: AppSnapshot) => void): (() => void) => {
     const wrapped = (_event: IpcRendererEvent, snapshot: AppSnapshot): void => {

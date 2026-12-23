@@ -4,6 +4,7 @@ import { AccountSidebar } from './components/AccountSidebar';
 import { DeleteAccountModal } from './components/DeleteAccountModal';
 import { EmptyWorkspace } from './components/EmptyWorkspace';
 import { TopToolbar } from './components/TopToolbar';
+import { UpdateModal } from './components/UpdateModal';
 import { createBrowserPreviewAPI } from './lib/browserFallback';
 import { getStrings } from './lib/i18n';
 import {
@@ -18,6 +19,7 @@ type ModalState =
   | { type: 'create' }
   | { type: 'rename'; account: Account }
   | { type: 'delete'; account: Account }
+  | { type: 'updates' }
   | null;
 
 const INITIAL_SNAPSHOT: AppSnapshot = {
@@ -26,8 +28,9 @@ const INITIAL_SNAPSHOT: AppSnapshot = {
   sidebarCollapsed: false,
   language: 'ps',
   viewStates: {},
+  updateState: { status: 'idle', currentVersion: '1.1.0' },
   isElectron: false,
-  appVersion: '1.0.0',
+  appVersion: '1.1.0',
 };
 
 export default function App() {
@@ -95,6 +98,32 @@ export default function App() {
     [api],
   );
 
+  const handleOpenAccount = useCallback(
+    async (id: string) => {
+      const next = await api.openAccount(id);
+      setSnapshot(next);
+    },
+    [api],
+  );
+
+  const handleCloseAccount = useCallback(
+    async (id: string) => {
+      const next = await api.closeAccount(id);
+      setSnapshot(next);
+    },
+    [api],
+  );
+
+  const handleOpenAll = useCallback(async () => {
+    const next = await api.openAllAccounts();
+    setSnapshot(next);
+  }, [api]);
+
+  const handleCloseAll = useCallback(async () => {
+    const next = await api.closeAllAccounts();
+    setSnapshot(next);
+  }, [api]);
+
   const handleToggleSidebar = useCallback(
     async (collapsed: boolean) => {
       const next = await api.setSidebarCollapsed(collapsed);
@@ -112,16 +141,16 @@ export default function App() {
   );
 
   const handleCreateAccount = useCallback(
-    async (name: string, color: string) => {
-      const next = await api.createAccount({ name, color });
+    async (name: string, color: string, proxyUrl: string) => {
+      const next = await api.createAccount({ name, color, proxyUrl });
       setSnapshot(next);
     },
     [api],
   );
 
-  const handleRenameAccount = useCallback(
-    async (id: string, name: string, color: string) => {
-      const next = await api.renameAccount({ id, name, color });
+  const handleUpdateAccount = useCallback(
+    async (id: string, name: string, color: string, proxyUrl: string) => {
+      const next = await api.renameAccount({ id, name, color, proxyUrl });
       setSnapshot(next);
     },
     [api],
@@ -135,7 +164,19 @@ export default function App() {
     [api],
   );
 
-  // Desktop keyboard shortcuts (Ctrl+N new account, Ctrl+B toggle sidebar, Ctrl+1..9 switch account).
+  const handleCheckUpdates = useCallback(async () => {
+    await api.checkForUpdates();
+  }, [api]);
+
+  const handleDownloadUpdate = useCallback(async () => {
+    await api.downloadUpdate();
+  }, [api]);
+
+  const handleInstallUpdate = useCallback(async () => {
+    await api.installUpdate();
+  }, [api]);
+
+  // Desktop keyboard shortcuts (Ctrl+N new account, Ctrl+B toggle sidebar, Ctrl+1..9 select account).
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
       if (!(event.ctrlKey || event.metaKey) || event.altKey || event.shiftKey) return;
@@ -179,12 +220,24 @@ export default function App() {
           accounts={snapshot.accounts}
           activeAccountId={snapshot.activeAccountId}
           viewStates={snapshot.viewStates}
+          updateState={snapshot.updateState}
+          appVersion={snapshot.appVersion}
           onSelect={(id) => void handleSelectAccount(id)}
+          onOpenAccount={(id) => void handleOpenAccount(id)}
+          onCloseAccount={(id) => void handleCloseAccount(id)}
+          onOpenAll={() => void handleOpenAll()}
+          onCloseAll={() => void handleCloseAll()}
           onAdd={() => setModal({ type: 'create' })}
-          onRename={(account) => setModal({ type: 'rename', account })}
+          onEdit={(account) => setModal({ type: 'rename', account })}
           onDelete={(account) => setModal({ type: 'delete', account })}
           onCollapse={() => void handleToggleSidebar(true)}
           onLanguageChange={(lang) => void handleLanguageChange(lang)}
+          onOpenUpdates={() => {
+            setModal({ type: 'updates' });
+            if (snapshot.updateState.status === 'idle') {
+              void handleCheckUpdates();
+            }
+          }}
         />
       )}
 
@@ -196,6 +249,12 @@ export default function App() {
           viewState={activeViewState}
           isElectron={snapshot.isElectron}
           onExpandSidebar={() => void handleToggleSidebar(false)}
+          onOpenAccount={() => {
+            if (activeAccount) void handleOpenAccount(activeAccount.id);
+          }}
+          onCloseAccount={() => {
+            if (activeAccount) void handleCloseAccount(activeAccount.id);
+          }}
           onBack={() => {
             if (activeAccount) void api.goBack(activeAccount.id);
           }}
@@ -221,6 +280,9 @@ export default function App() {
             viewState={activeViewState}
             isElectron={snapshot.isElectron}
             onAddAccount={() => setModal({ type: 'create' })}
+            onOpenAccount={() => {
+              if (activeAccount) void handleOpenAccount(activeAccount.id);
+            }}
             onReload={() => {
               if (activeAccount) void api.reload(activeAccount.id);
             }}
@@ -247,7 +309,10 @@ export default function App() {
           mode="rename"
           initialName={modal.account.name}
           initialColor={modal.account.color}
-          onSubmit={(name, color) => handleRenameAccount(modal.account.id, name, color)}
+          initialProxyUrl={modal.account.proxyUrl ?? ''}
+          onSubmit={(name, color, proxyUrl) =>
+            handleUpdateAccount(modal.account.id, name, color, proxyUrl)
+          }
           onClose={() => setModal(null)}
         />
       )}
@@ -257,6 +322,17 @@ export default function App() {
           language={snapshot.language}
           account={modal.account}
           onConfirm={(clearData) => handleDeleteAccount(modal.account.id, clearData)}
+          onClose={() => setModal(null)}
+        />
+      )}
+
+      {modal?.type === 'updates' && (
+        <UpdateModal
+          language={snapshot.language}
+          updateState={snapshot.updateState}
+          onCheck={handleCheckUpdates}
+          onDownload={handleDownloadUpdate}
+          onInstall={handleInstallUpdate}
           onClose={() => setModal(null)}
         />
       )}

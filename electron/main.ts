@@ -8,6 +8,7 @@ import {
   WebContentsView,
   type IpcMainInvokeEvent,
 } from 'electron';
+import { autoUpdater } from 'electron-updater';
 import path from 'path';
 import {
   getPartitionName,
@@ -18,7 +19,8 @@ import {
   type AppSnapshot,
   type CreateAccountInput,
   type DeleteAccountInput,
-  type RenameAccountInput,
+  type UpdateAccountInput,
+  type UpdateState,
 } from '../src/types/account';
 import { AccountStore, isValidAccountId } from './accountStore';
 
@@ -30,12 +32,22 @@ let overlayOpen = false;
 let statePushTimer: NodeJS.Timeout | null = null;
 
 /**
- * Keeps one live WebContentsView per account in memory so switching accounts
- * only toggles visibility without reloading pages or logging out other sessions.
+ * Tracks live open WebContentsViews and explicit network-unlock flags.
+ * ZERO accounts auto-open on launch, and every closed account's partition blocks
+ * ALL outbound requests until the user explicitly opens that account.
  */
 const accountViews = new Map<string, WebContentsView>();
 const accountViewStates = new Map<string, AccountViewState>();
 const accountPopupWindows = new Map<string, Set<BrowserWindow>>();
+const unlockedPartitions = new Set<string>();
+const guardedSessions = new Set<string>();
+
+let updateState: UpdateState = {
+  status: 'idle',
+  currentVersion: app.getVersion(),
+};
+
+let updaterInitialized = false;
 
 function isSafeHttpUrl(rawUrl: string): boolean {
   try {
@@ -54,10 +66,14 @@ function isSafeHttpsUrl(rawUrl: string): boolean {
   }
 }
 
+function getWindowTitle(language: 'ps' | 'en'): string {
+  return language === 'en' ? 'Muse Multiple Accounts' : 'Muse Multiple Accounts — میوز حسابونه';
+}
+
 function getDefaultViewState(accountId: string): AccountViewState {
   return {
     accountId,
-    hasView: false,
+    isOpen: false,
     isLoading: false,
     canGoBack: false,
     canGoForward: false,
@@ -75,12 +91,6 @@ function getViewState(accountId: string): AccountViewState {
   return initial;
 }
 
-function getWindowTitle(language: 'ps' | 'en'): string {
-  return language === 'en'
-    ? 'Muse Accounts — Multi-Account Manager'
-    : 'میوز حسابونه — Muse Multi-Account';
-}
-
 function buildSnapshot(): AppSnapshot {
   if (!accountStore) {
     return {
@@ -89,6 +99,7 @@ function buildSnapshot(): AppSnapshot {
       sidebarCollapsed: false,
       language: 'ps',
       viewStates: {},
+      updateState: { ...updateState },
       isElectron: true,
       appVersion: app.getVersion(),
     };
@@ -104,6 +115,7 @@ function buildSnapshot(): AppSnapshot {
     sidebarCollapsed: data.sidebarCollapsed,
     language: data.language,
     viewStates,
+    updateState: { ...updateState },
     isElectron: true,
     appVersion: app.getVersion(),
   };
@@ -166,6 +178,47 @@ function syncViewVisibilityAndBounds(): void {
   }
 }
 
+/**
+ * Installs a hard network gate and strict privacy defaults on an account session.
+ * When the account is closed, ALL outbound requests from this partition are cancelled.
+ */
+async function configureSessionSecurity(accountId: string, proxyUrl?: string): Promise<Electron.Session> {
+  const partition = getPartitionName(accountId);
+  const viewSession = session.fromPartition(partition);
+
+  if (!guardedSessions.has(partition)) {
+    guardedSessions.add(partition);
+
+    // Block all outbound network traffic whenever this account is NOT explicitly opened.
+    viewSession.webRequest.onBeforeRequest((_details, callback) => {
+      callback({ cancel: !unlockedPartitions.has(accountId) });
+    });
+
+    // Strict permission allowlist: deny camera, mic, geolocation, USB, MIDI, bluetooth, etc.
+    viewSession.setPermissionRequestHandler((_webContents, permission, callback) => {
+      const allowed = new Set(['fullscreen', 'clipboard-sanitized-write']);
+      callback(allowed.has(permission));
+    });
+
+    viewSession.setPermissionCheckHandler((_webContents, permission) => {
+      const allowed = new Set(['fullscreen', 'clipboard-sanitized-write']);
+      return allowed.has(permission);
+    });
+
+    // Disable background spellcheck dictionary downloads.
+    viewSession.setSpellCheckerEnabled(false);
+  }
+
+  // Apply optional user-supplied per-account proxy (or reset to direct/system when empty).
+  if (proxyUrl && proxyUrl.trim()) {
+    await viewSession.setProxy({ proxyRules: proxyUrl.trim(), proxyBypassRules: '<local>' });
+  } else {
+    await viewSession.setProxy({ mode: 'system' });
+  }
+
+  return viewSession;
+}
+
 function trackPopupWindow(accountId: string, popup: BrowserWindow): void {
   let set = accountPopupWindows.get(accountId);
   if (!set) {
@@ -194,19 +247,20 @@ function updateNavFlags(accountId: string, view: WebContentsView): void {
   }
 }
 
-function createAccountView(accountId: string): WebContentsView {
-  if (!mainWindow || mainWindow.isDestroyed()) {
-    throw new Error('Main window not ready');
+async function openAccountView(accountId: string): Promise<void> {
+  if (!mainWindow || mainWindow.isDestroyed() || !accountStore) return;
+  if (accountViews.has(accountId)) {
+    syncViewVisibilityAndBounds();
+    return;
   }
 
-  const partition = getPartitionName(accountId);
-  const viewSession = session.fromPartition(partition);
+  const account = accountStore.getAccount(accountId);
+  if (!account) return;
 
-  // Restrict invasive permission requests while allowing standard clipboard/fullscreen usage.
-  viewSession.setPermissionRequestHandler((_webContents, permission, callback) => {
-    const allowed = new Set(['fullscreen', 'clipboard-sanitized-write', 'notifications']);
-    callback(allowed.has(permission));
-  });
+  await configureSessionSecurity(accountId, account.proxyUrl);
+  unlockedPartitions.add(accountId);
+
+  const partition = getPartitionName(accountId);
 
   // Intentionally no preload script, no executeJavaScript, no password or DOM reading.
   const view = new WebContentsView({
@@ -218,15 +272,19 @@ function createAccountView(accountId: string): WebContentsView {
       webSecurity: true,
       allowRunningInsecureContent: false,
       navigateOnDragDrop: false,
-      spellcheck: true,
+      spellcheck: false,
+      backgroundThrottling: false,
     },
   });
 
   view.setBackgroundColor('#0F1419');
   const wc = view.webContents;
 
+  // Prevent WebRTC from leaking local/public IP addresses outside any configured proxy.
+  wc.setWebRTCIPHandlingPolicy('disable_non_proxied_udp');
+
   const state = getViewState(accountId);
-  state.hasView = true;
+  state.isOpen = true;
   state.isLoading = true;
   state.error = null;
 
@@ -249,6 +307,7 @@ function createAccountView(accountId: string): WebContentsView {
             sandbox: true,
             webSecurity: true,
             allowRunningInsecureContent: false,
+            spellcheck: false,
           },
         },
       };
@@ -257,6 +316,7 @@ function createAccountView(accountId: string): WebContentsView {
   });
 
   wc.on('did-create-window', (popupWindow) => {
+    popupWindow.webContents.setWebRTCIPHandlingPolicy('disable_non_proxied_udp');
     trackPopupWindow(accountId, popupWindow);
     popupWindow.webContents.on('will-navigate', (event, targetUrl) => {
       if (!isSafeHttpUrl(targetUrl)) {
@@ -302,33 +362,28 @@ function createAccountView(accountId: string): WebContentsView {
   });
 
   wc.on('did-fail-load', (_event, errorCode, errorDescription, _validatedURL, isMainFrame) => {
-    // Ignore aborted navigations (-3) triggered by redirects or fast reloads.
     if (!isMainFrame || errorCode === -3) return;
     const current = getViewState(accountId);
     current.isLoading = false;
-    current.error = errorDescription || `خطا (${errorCode})`;
+    current.error = errorDescription || `Error (${errorCode})`;
     pushState(true);
   });
 
   accountViews.set(accountId, view);
   mainWindow.contentView.addChildView(view);
   view.setBounds(computeViewBounds());
-  view.setVisible(false);
+  view.setVisible(!overlayOpen && accountStore.getData().activeAccountId === accountId);
 
   void wc.loadURL(MUSE_HOME_URL);
-  return view;
 }
 
-function ensureActiveAccountView(): void {
-  if (!accountStore) return;
-  const activeId = accountStore.getData().activeAccountId;
-  if (activeId && !accountViews.has(activeId)) {
-    createAccountView(activeId);
-  }
-  syncViewVisibilityAndBounds();
-}
+/**
+ * Closes an account's WebContentsView, drops all active sockets/connections, and locks its partition
+ * against any further outbound requests — while preserving saved cookies & login session on disk.
+ */
+async function closeAccountView(accountId: string, clearData = false): Promise<void> {
+  unlockedPartitions.delete(accountId);
 
-async function destroyAccountView(accountId: string, clearData: boolean): Promise<void> {
   const popups = accountPopupWindows.get(accountId);
   if (popups) {
     for (const popup of popups) {
@@ -350,14 +405,98 @@ async function destroyAccountView(accountId: string, clearData: boolean): Promis
     }
   }
 
-  accountViewStates.delete(accountId);
+  const partition = getPartitionName(accountId);
+  const viewSession = session.fromPartition(partition);
+  try {
+    await viewSession.closeAllConnections();
+  } catch {
+    // Ignore closeAllConnections errors on idle sessions.
+  }
 
   if (clearData) {
-    const partition = getPartitionName(accountId);
-    const viewSession = session.fromPartition(partition);
     await viewSession.clearStorageData();
     await viewSession.clearCache();
+    accountViewStates.delete(accountId);
+  } else {
+    const prev = getViewState(accountId);
+    accountViewStates.set(accountId, {
+      ...prev,
+      isOpen: false,
+      isLoading: false,
+      canGoBack: false,
+      canGoForward: false,
+      error: null,
+    });
   }
+}
+
+async function closeAllAccountViews(): Promise<void> {
+  const ids = Array.from(new Set([...accountViews.keys(), ...unlockedPartitions.values()]));
+  await Promise.all(ids.map((id) => closeAccountView(id, false)));
+  syncViewVisibilityAndBounds();
+}
+
+/**
+ * Manual-only updater setup: NEVER checks the network on startup!
+ * Only hits GitHub Releases when the user explicitly clicks "Check for Updates".
+ */
+function ensureUpdaterInitialized(): void {
+  if (updaterInitialized) return;
+  updaterInitialized = true;
+
+  autoUpdater.autoDownload = false;
+  autoUpdater.autoInstallOnAppQuit = true;
+
+  autoUpdater.on('checking-for-update', () => {
+    updateState = { status: 'checking', currentVersion: app.getVersion() };
+    pushState(true);
+  });
+
+  autoUpdater.on('update-available', (info) => {
+    updateState = {
+      status: 'available',
+      currentVersion: app.getVersion(),
+      latestVersion: info.version,
+    };
+    pushState(true);
+  });
+
+  autoUpdater.on('update-not-available', (info) => {
+    updateState = {
+      status: 'up-to-date',
+      currentVersion: app.getVersion(),
+      latestVersion: info.version,
+    };
+    pushState(true);
+  });
+
+  autoUpdater.on('download-progress', (progress) => {
+    updateState = {
+      ...updateState,
+      status: 'downloading',
+      percent: Math.round(progress.percent),
+    };
+    pushState();
+  });
+
+  autoUpdater.on('update-downloaded', (info) => {
+    updateState = {
+      status: 'downloaded',
+      currentVersion: app.getVersion(),
+      latestVersion: info.version,
+      percent: 100,
+    };
+    pushState(true);
+  });
+
+  autoUpdater.on('error', (err) => {
+    updateState = {
+      status: 'error',
+      currentVersion: app.getVersion(),
+      error: err instanceof Error ? err.message : String(err),
+    };
+    pushState(true);
+  });
 }
 
 function registerIpcHandlers(): void {
@@ -366,21 +505,28 @@ function registerIpcHandlers(): void {
     return buildSnapshot();
   });
 
-  ipcMain.handle('muse:create-account', (event, input: CreateAccountInput) => {
+  ipcMain.handle('muse:create-account', async (event, input: CreateAccountInput) => {
     assertAuthorizedSender(event);
     if (!accountStore) throw new Error('Store unavailable');
-    const account = accountStore.createAccount(input?.name, input?.color);
-    createAccountView(account.id);
+    const account = accountStore.createAccount(input?.name, input?.color, input?.proxyUrl);
+    await configureSessionSecurity(account.id, account.proxyUrl);
+    // Keep newly created accounts closed until user clicks Open (zero surprise connections).
     syncViewVisibilityAndBounds();
     const snapshot = buildSnapshot();
     pushState(true);
     return snapshot;
   });
 
-  ipcMain.handle('muse:rename-account', (event, input: RenameAccountInput) => {
+  ipcMain.handle('muse:rename-account', async (event, input: UpdateAccountInput) => {
     assertAuthorizedSender(event);
     if (!accountStore) throw new Error('Store unavailable');
-    accountStore.renameAccount(input?.id, input?.name, input?.color);
+    const updated = accountStore.renameAccount(
+      input?.id,
+      input?.name,
+      input?.color,
+      input?.proxyUrl,
+    );
+    await configureSessionSecurity(updated.id, updated.proxyUrl);
     const snapshot = buildSnapshot();
     pushState(true);
     return snapshot;
@@ -390,8 +536,8 @@ function registerIpcHandlers(): void {
     assertAuthorizedSender(event);
     if (!accountStore) throw new Error('Store unavailable');
     const { deleted } = accountStore.deleteAccount(input?.id);
-    await destroyAccountView(deleted.id, Boolean(input?.clearData));
-    ensureActiveAccountView();
+    await closeAccountView(deleted.id, Boolean(input?.clearData));
+    syncViewVisibilityAndBounds();
     const snapshot = buildSnapshot();
     pushState(true);
     return snapshot;
@@ -400,11 +546,55 @@ function registerIpcHandlers(): void {
   ipcMain.handle('muse:select-account', (event, id: unknown) => {
     assertAuthorizedSender(event);
     if (!accountStore) throw new Error('Store unavailable');
+    accountStore.selectAccount(id);
+    // Selecting an account never opens it or connects to the internet if it is currently closed.
+    syncViewVisibilityAndBounds();
+    const snapshot = buildSnapshot();
+    pushState(true);
+    return snapshot;
+  });
+
+  ipcMain.handle('muse:open-account', async (event, id: unknown) => {
+    assertAuthorizedSender(event);
+    if (!accountStore) throw new Error('Store unavailable');
     const account = accountStore.selectAccount(id);
-    if (!accountViews.has(account.id)) {
-      createAccountView(account.id);
+    await openAccountView(account.id);
+    syncViewVisibilityAndBounds();
+    const snapshot = buildSnapshot();
+    pushState(true);
+    return snapshot;
+  });
+
+  ipcMain.handle('muse:close-account', async (event, id: unknown) => {
+    assertAuthorizedSender(event);
+    if (!isValidAccountId(id)) return buildSnapshot();
+    await closeAccountView(id, false);
+    syncViewVisibilityAndBounds();
+    const snapshot = buildSnapshot();
+    pushState(true);
+    return snapshot;
+  });
+
+  ipcMain.handle('muse:open-all-accounts', async (event) => {
+    assertAuthorizedSender(event);
+    if (!accountStore) throw new Error('Store unavailable');
+    const accounts = accountStore.getData().accounts;
+    if (accounts.length === 0) return buildSnapshot();
+    if (!accountStore.getData().activeAccountId) {
+      accountStore.selectAccount(accounts[0].id);
+    }
+    for (const account of accounts) {
+      await openAccountView(account.id);
     }
     syncViewVisibilityAndBounds();
+    const snapshot = buildSnapshot();
+    pushState(true);
+    return snapshot;
+  });
+
+  ipcMain.handle('muse:close-all-accounts', async (event) => {
+    assertAuthorizedSender(event);
+    await closeAllAccountViews();
     const snapshot = buildSnapshot();
     pushState(true);
     return snapshot;
@@ -488,6 +678,47 @@ function registerIpcHandlers(): void {
       await shell.openExternal(targetUrl);
     }
   });
+
+  ipcMain.handle('muse:check-updates', async (event) => {
+    assertAuthorizedSender(event);
+    if (!app.isPackaged) {
+      updateState = {
+        status: 'unavailable',
+        currentVersion: app.getVersion(),
+      };
+      pushState(true);
+      return updateState;
+    }
+    ensureUpdaterInitialized();
+    updateState = { status: 'checking', currentVersion: app.getVersion() };
+    pushState(true);
+    try {
+      await autoUpdater.checkForUpdates();
+    } catch (err) {
+      updateState = {
+        status: 'error',
+        currentVersion: app.getVersion(),
+        error: err instanceof Error ? err.message : String(err),
+      };
+      pushState(true);
+    }
+    return updateState;
+  });
+
+  ipcMain.handle('muse:download-update', async (event) => {
+    assertAuthorizedSender(event);
+    if (!app.isPackaged) return;
+    ensureUpdaterInitialized();
+    updateState = { ...updateState, status: 'downloading', percent: 0 };
+    pushState(true);
+    await autoUpdater.downloadUpdate();
+  });
+
+  ipcMain.handle('muse:install-update', (event) => {
+    assertAuthorizedSender(event);
+    if (!app.isPackaged) return;
+    autoUpdater.quitAndInstall(false, true);
+  });
 }
 
 function createMainWindow(): void {
@@ -497,8 +728,8 @@ function createMainWindow(): void {
   mainWindow = new BrowserWindow({
     width: 1360,
     height: 860,
-    minWidth: 920,
-    minHeight: 600,
+    minWidth: 940,
+    minHeight: 620,
     title: getWindowTitle(initialLang),
     backgroundColor: '#0F1419',
     icon: process.platform === 'win32' ? iconPath : undefined,
@@ -510,12 +741,22 @@ function createMainWindow(): void {
       sandbox: true,
       webSecurity: true,
       allowRunningInsecureContent: false,
+      spellcheck: false,
     },
   });
 
   Menu.setApplicationMenu(null);
 
-  // Prevent the shell UI itself from navigating to external sites or spawning windows.
+  // Prevent the shell UI itself from making external HTTP/HTTPS requests on startup or navigating away.
+  mainWindow.webContents.session.webRequest.onBeforeRequest((details, callback) => {
+    const url = details.url;
+    const isLocalFile = url.startsWith('file://');
+    const isDataOrBlob = url.startsWith('data:') || url.startsWith('blob:');
+    const devUrl = process.env.VITE_DEV_SERVER_URL;
+    const isDevServer = Boolean(devUrl && url.startsWith(devUrl));
+    callback({ cancel: !(isLocalFile || isDataOrBlob || isDevServer) });
+  });
+
   mainWindow.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   mainWindow.webContents.on('will-navigate', (event, url) => {
     const devUrl = process.env.VITE_DEV_SERVER_URL;
@@ -538,6 +779,7 @@ function createMainWindow(): void {
 
   mainWindow.on('closed', () => {
     for (const [id, view] of accountViews.entries()) {
+      unlockedPartitions.delete(id);
       if (!view.webContents.isDestroyed()) {
         view.webContents.close({ waitForBeforeUnload: false });
       }
@@ -562,10 +804,16 @@ function createMainWindow(): void {
   }
 
   mainWindow.webContents.once('did-finish-load', () => {
-    ensureActiveAccountView();
+    // Intentionally do NOT open any account or make any network call on startup.
     pushState(true);
   });
 }
+
+// Disable background networking, DNS prefetch, and component updates at the Chromium level.
+app.commandLine.appendSwitch('disable-background-networking');
+app.commandLine.appendSwitch('disable-component-update');
+app.commandLine.appendSwitch('disable-domain-reliability');
+app.commandLine.appendSwitch('no-pings');
 
 const gotSingleInstanceLock = app.requestSingleInstanceLock();
 
@@ -579,9 +827,13 @@ if (!gotSingleInstanceLock) {
     }
   });
 
-  app.whenReady().then(() => {
-    app.setAppUserModelId('com.museaccounts.manager');
+  app.whenReady().then(async () => {
+    app.setAppUserModelId('com.rmautomation.musemultipleaccounts');
     accountStore = new AccountStore(app.getPath('userData'));
+    // Pre-lock every saved account partition before creating any window so zero traffic leaks.
+    for (const account of accountStore.getData().accounts) {
+      await configureSessionSecurity(account.id, account.proxyUrl);
+    }
     registerIpcHandlers();
     createMainWindow();
   });

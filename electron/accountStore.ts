@@ -13,6 +13,7 @@ export interface StoredData {
 
 const ACCOUNT_ID_PATTERN = /^[a-zA-Z0-9_-]{1,64}$/;
 const HEX_COLOR_PATTERN = /^#[0-9a-fA-F]{6}$/;
+const ALLOWED_PROXY_PROTOCOLS = new Set(['http:', 'https:', 'socks4:', 'socks5:']);
 
 export function isValidAccountId(value: unknown): value is string {
   return typeof value === 'string' && ACCOUNT_ID_PATTERN.test(value);
@@ -20,11 +21,11 @@ export function isValidAccountId(value: unknown): value is string {
 
 export function sanitizeAccountName(value: unknown): string {
   if (typeof value !== 'string') {
-    throw new Error('د حساب نوم باید متن وي.');
+    throw new Error('Account name must be text.');
   }
   const trimmed = value.replace(/[\r\n\t]+/g, ' ').trim();
   if (!trimmed) {
-    throw new Error('مهرباني وکړئ د حساب نوم ولیکئ.');
+    throw new Error('Please enter an account name.');
   }
   if (trimmed.length > 60) {
     return trimmed.slice(0, 60);
@@ -43,6 +44,36 @@ export function sanitizeLanguage(value: unknown): AppLanguage {
   return value === 'en' ? 'en' : 'ps';
 }
 
+/**
+ * Validates an optional user-supplied proxy URL (scheme + host + port only; strips credentials).
+ * Empty string clears the proxy.
+ */
+export function sanitizeProxyUrl(value: unknown): string {
+  if (value === undefined || value === null) return '';
+  if (typeof value !== 'string') {
+    throw new Error('Invalid proxy format.');
+  }
+  const trimmed = value.trim();
+  if (!trimmed) return '';
+
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    throw new Error('Proxy must be a valid URL like http://host:port or socks5://host:port');
+  }
+
+  if (!ALLOWED_PROXY_PROTOCOLS.has(parsed.protocol)) {
+    throw new Error('Only http://, https://, socks4://, and socks5:// proxies are supported.');
+  }
+  if (!parsed.hostname) {
+    throw new Error('Proxy hostname is required.');
+  }
+  // Never persist embedded proxy usernames or passwords.
+  const portPart = parsed.port ? `:${parsed.port}` : '';
+  return `${parsed.protocol}//${parsed.hostname}${portPart}`;
+}
+
 function createDefaultData(): StoredData {
   return {
     version: 1,
@@ -54,7 +85,7 @@ function createDefaultData(): StoredData {
 }
 
 /**
- * Persists only non-sensitive account metadata (id, display name, marker color, timestamps).
+ * Persists only non-sensitive account metadata (id, display name, marker color, optional host-only proxy, timestamps).
  * Never stores emails, usernames, passwords, tokens, or session cookies.
  */
 export class AccountStore {
@@ -92,12 +123,20 @@ export class AccountStore {
         if (!isValidAccountId(entry.id) || seenIds.has(entry.id)) continue;
         if (typeof entry.name !== 'string' || !entry.name.trim()) continue;
 
+        let proxyUrl = '';
+        try {
+          proxyUrl = sanitizeProxyUrl(entry.proxyUrl);
+        } catch {
+          proxyUrl = '';
+        }
+
         seenIds.add(entry.id);
         const nowIso = new Date().toISOString();
         accounts.push({
           id: entry.id,
           name: sanitizeAccountName(entry.name),
           color: sanitizeColor(entry.color, accounts.length),
+          ...(proxyUrl ? { proxyUrl } : {}),
           createdAt: typeof entry.createdAt === 'string' ? entry.createdAt : nowIso,
           lastUsedAt: typeof entry.lastUsedAt === 'string' ? entry.lastUsedAt : nowIso,
         });
@@ -147,14 +186,16 @@ export class AccountStore {
     return found ? { ...found } : undefined;
   }
 
-  createAccount(nameInput: unknown, colorInput?: unknown): Account {
+  createAccount(nameInput: unknown, colorInput?: unknown, proxyInput?: unknown): Account {
     const name = sanitizeAccountName(nameInput);
     const color = sanitizeColor(colorInput, this.data.accounts.length);
+    const proxyUrl = sanitizeProxyUrl(proxyInput);
     const now = new Date().toISOString();
     const account: Account = {
       id: crypto.randomUUID(),
       name,
       color,
+      ...(proxyUrl ? { proxyUrl } : {}),
       createdAt: now,
       lastUsedAt: now,
     };
@@ -164,17 +205,30 @@ export class AccountStore {
     return { ...account };
   }
 
-  renameAccount(idInput: unknown, nameInput: unknown, colorInput?: unknown): Account {
+  renameAccount(
+    idInput: unknown,
+    nameInput: unknown,
+    colorInput?: unknown,
+    proxyInput?: unknown,
+  ): Account {
     if (!isValidAccountId(idInput)) {
-      throw new Error('د حساب پېژندنه ناسمه ده.');
+      throw new Error('Invalid account ID.');
     }
     const target = this.data.accounts.find((acc) => acc.id === idInput);
     if (!target) {
-      throw new Error('حساب ونه موندل شو.');
+      throw new Error('Account not found.');
     }
     target.name = sanitizeAccountName(nameInput);
     if (colorInput !== undefined) {
       target.color = sanitizeColor(colorInput);
+    }
+    if (proxyInput !== undefined) {
+      const sanitizedProxy = sanitizeProxyUrl(proxyInput);
+      if (sanitizedProxy) {
+        target.proxyUrl = sanitizedProxy;
+      } else {
+        delete target.proxyUrl;
+      }
     }
     this.save();
     return { ...target };
@@ -182,11 +236,11 @@ export class AccountStore {
 
   deleteAccount(idInput: unknown): { deleted: Account; nextActiveId: string | null } {
     if (!isValidAccountId(idInput)) {
-      throw new Error('د حساب پېژندنه ناسمه ده.');
+      throw new Error('Invalid account ID.');
     }
     const index = this.data.accounts.findIndex((acc) => acc.id === idInput);
     if (index === -1) {
-      throw new Error('حساب ونه موندل شو.');
+      throw new Error('Account not found.');
     }
     const [deleted] = this.data.accounts.splice(index, 1);
 
@@ -201,11 +255,11 @@ export class AccountStore {
 
   selectAccount(idInput: unknown): Account {
     if (!isValidAccountId(idInput)) {
-      throw new Error('د حساب پېژندنه ناسمه ده.');
+      throw new Error('Invalid account ID.');
     }
     const target = this.data.accounts.find((acc) => acc.id === idInput);
     if (!target) {
-      throw new Error('حساب ونه موندل شو.');
+      throw new Error('Account not found.');
     }
     target.lastUsedAt = new Date().toISOString();
     this.data.activeAccountId = target.id;
