@@ -60,7 +60,50 @@ async function buildMainAndPreload() {
   ]);
 }
 
+function buildIcoFromSinglePng(pngBuffer, size = 256) {
+  const header = Buffer.alloc(6);
+  header.writeUInt16LE(0, 0); // reserved
+  header.writeUInt16LE(1, 2); // type 1 = icon
+  header.writeUInt16LE(1, 4); // 1 image entry
+
+  const entry = Buffer.alloc(16);
+  entry[0] = size >= 256 ? 0 : size; // 0 means 256
+  entry[1] = size >= 256 ? 0 : size;
+  entry[2] = 0; // palette
+  entry[3] = 0; // reserved
+  entry.writeUInt16LE(1, 4); // color planes
+  entry.writeUInt16LE(32, 6); // bits per pixel
+  entry.writeUInt32LE(pngBuffer.length, 8);
+  entry.writeUInt32LE(22, 12); // offset right after 6 + 16 header bytes
+
+  return Buffer.concat([header, entry, pngBuffer]);
+}
+
+function ensureBuildIcons() {
+  const buildDir = path.join(rootDir, 'build');
+  const icoPath = path.join(buildDir, 'icon.ico');
+  const pngPath = path.join(buildDir, 'icon.png');
+  const logoSrcPath = path.join(rootDir, 'src', 'assets', 'logo.png');
+
+  if (fs.existsSync(icoPath) && fs.existsSync(pngPath)) {
+    return;
+  }
+
+  if (fs.existsSync(logoSrcPath)) {
+    fs.mkdirSync(buildDir, { recursive: true });
+    const pngBuffer = fs.readFileSync(logoSrcPath);
+    if (!fs.existsSync(pngPath)) {
+      fs.writeFileSync(pngPath, pngBuffer);
+    }
+    if (!fs.existsSync(icoPath)) {
+      fs.writeFileSync(icoPath, buildIcoFromSinglePng(pngBuffer, 256));
+    }
+    console.log('Generated build/icon.ico and build/icon.png from src/assets/logo.png');
+  }
+}
+
 async function main() {
+  ensureBuildIcons();
   if (runRenderer) {
     buildRenderer();
   }
