@@ -4,6 +4,7 @@ import type {
   AppSnapshot,
   CreateAccountInput,
   DeleteAccountInput,
+  ImportWgConfigResult,
   MuseManagerAPI,
   UpdateAccountInput,
   UpdateState,
@@ -35,6 +36,15 @@ const api: MuseManagerAPI = {
   openAllAccounts: (): Promise<AppSnapshot> => ipcRenderer.invoke('muse:open-all-accounts'),
 
   closeAllAccounts: (): Promise<AppSnapshot> => ipcRenderer.invoke('muse:close-all-accounts'),
+
+  importWgConfig: (accountId: string): Promise<ImportWgConfigResult> =>
+    ipcRenderer.invoke('muse:import-wg-config', accountId),
+
+  removeWgConfig: (accountId: string): Promise<AppSnapshot> =>
+    ipcRenderer.invoke('muse:remove-wg-config', accountId),
+
+  toggleWgEnabled: (accountId: string, enabled: boolean): Promise<AppSnapshot> =>
+    ipcRenderer.invoke('muse:toggle-wg-enabled', { accountId, enabled }),
 
   setSidebarCollapsed: (collapsed: boolean): Promise<AppSnapshot> =>
     ipcRenderer.invoke('muse:set-sidebar-collapsed', collapsed),

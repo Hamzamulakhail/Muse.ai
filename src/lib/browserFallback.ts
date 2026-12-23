@@ -94,7 +94,7 @@ export function createBrowserPreviewAPI(): MuseManagerAPI {
   let state = loadStorage();
   const openIds = new Set<string>();
   const listeners = new Set<(snapshot: AppSnapshot) => void>();
-  let updateState: UpdateState = { status: 'unavailable', currentVersion: '1.1.0' };
+  let updateState: UpdateState = { status: 'unavailable', currentVersion: '1.3.0' };
 
   const buildSnapshot = (): AppSnapshot => {
     const viewStates: Record<string, AccountViewState> = {};
@@ -108,6 +108,8 @@ export function createBrowserPreviewAPI(): MuseManagerAPI {
         title: 'Muse',
         url: MUSE_HOME_URL,
         error: null,
+        wgStatus: openIds.has(acc.id) && acc.wgEnabled ? 'connected' : 'off',
+        wgError: null,
       };
     }
     return {
@@ -119,7 +121,7 @@ export function createBrowserPreviewAPI(): MuseManagerAPI {
       viewStates,
       updateState: { ...updateState },
       isElectron: false,
-      appVersion: '1.2.0',
+      appVersion: '1.3.0',
     };
   };
 
@@ -143,6 +145,7 @@ export function createBrowserPreviewAPI(): MuseManagerAPI {
         name: name.slice(0, 60),
         color: input.color ?? ACCOUNT_COLORS[state.accounts.length % ACCOUNT_COLORS.length],
         ...(proxyUrl ? { proxyUrl } : {}),
+        ...(input.wgEnabled ? { wgEnabled: true } : {}),
         createdAt: now,
         lastUsedAt: now,
       };
@@ -171,6 +174,10 @@ export function createBrowserPreviewAPI(): MuseManagerAPI {
           if (proxyUrl !== undefined) {
             if (proxyUrl) next.proxyUrl = proxyUrl;
             else delete next.proxyUrl;
+          }
+          if (input.wgEnabled !== undefined) {
+            if (input.wgEnabled) next.wgEnabled = true;
+            else delete next.wgEnabled;
           }
           return next;
         }),
@@ -235,6 +242,48 @@ export function createBrowserPreviewAPI(): MuseManagerAPI {
       return emit();
     },
 
+    importWgConfig: async (accountId: string) => {
+      state = {
+        ...state,
+        accounts: state.accounts.map((acc) =>
+          acc.id === accountId
+            ? { ...acc, wgHasConfig: true, wgConfigName: 'demo-us.conf', wgEnabled: true }
+            : acc,
+        ),
+      };
+      const snapshot = emit();
+      return { ok: true, fileName: 'demo-us.conf', snapshot };
+    },
+
+    removeWgConfig: async (accountId: string) => {
+      state = {
+        ...state,
+        accounts: state.accounts.map((acc) => {
+          if (acc.id !== accountId) return acc;
+          const next = { ...acc };
+          delete next.wgHasConfig;
+          delete next.wgConfigName;
+          return next;
+        }),
+      };
+      return emit();
+    },
+
+    toggleWgEnabled: async (accountId: string, enabled: boolean) => {
+      openIds.delete(accountId);
+      state = {
+        ...state,
+        accounts: state.accounts.map((acc) => {
+          if (acc.id !== accountId) return acc;
+          const next = { ...acc };
+          if (enabled) next.wgEnabled = true;
+          else delete next.wgEnabled;
+          return next;
+        }),
+      };
+      return emit();
+    },
+
     setSidebarCollapsed: async (collapsed: boolean) => {
       state = { ...state, sidebarCollapsed: Boolean(collapsed) };
       return emit();
@@ -263,7 +312,7 @@ export function createBrowserPreviewAPI(): MuseManagerAPI {
     openExternal: async () => {},
 
     checkForUpdates: async () => {
-      updateState = { status: 'unavailable', currentVersion: '1.1.0' };
+      updateState = { status: 'unavailable', currentVersion: '1.3.0' };
       emit();
       return updateState;
     },

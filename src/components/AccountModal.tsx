@@ -1,15 +1,26 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
-import { Check, X } from 'lucide-react';
+import { Check, ChevronDown, FileKey2, Shield, Trash2, Upload, X } from 'lucide-react';
 import { getStrings, getTextDir } from '../lib/i18n';
 import { ACCOUNT_COLORS, type AppLanguage } from '../types/account';
 
 interface AccountModalProps {
   language: AppLanguage;
   mode: 'create' | 'rename';
+  accountId?: string;
   initialName?: string;
   initialColor?: string;
   initialProxyUrl?: string;
-  onSubmit: (name: string, color: string, proxyUrl: string) => Promise<void>;
+  initialWgEnabled?: boolean;
+  wgConfigName?: string;
+  wgHasConfig?: boolean;
+  onImportWgConfig?: () => Promise<{ ok: boolean; canceled?: boolean; fileName?: string; error?: string }>;
+  onRemoveWgConfig?: () => Promise<void>;
+  onSubmit: (
+    name: string,
+    color: string,
+    proxyUrl: string,
+    wgEnabled: boolean,
+  ) => Promise<void>;
   onClose: () => void;
 }
 
@@ -21,6 +32,11 @@ export function AccountModal({
   initialName = '',
   initialColor = ACCOUNT_COLORS[0],
   initialProxyUrl = '',
+  initialWgEnabled = false,
+  wgConfigName,
+  wgHasConfig = false,
+  onImportWgConfig,
+  onRemoveWgConfig,
   onSubmit,
   onClose,
 }: AccountModalProps) {
@@ -30,6 +46,11 @@ export function AccountModal({
   const [name, setName] = useState(initialName);
   const [color, setColor] = useState(initialColor);
   const [proxyUrl, setProxyUrl] = useState(initialProxyUrl);
+  const [wgEnabled, setWgEnabled] = useState(initialWgEnabled);
+  const [currentWgName, setCurrentWgName] = useState<string | undefined>(wgConfigName);
+  const [hasWgFile, setHasWgFile] = useState<boolean>(wgHasConfig);
+  const [wgBusy, setWgBusy] = useState(false);
+  const [wgMessage, setWgMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -40,6 +61,11 @@ export function AccountModal({
   }, []);
 
   useEffect(() => {
+    setCurrentWgName(wgConfigName);
+    setHasWgFile(wgHasConfig);
+  }, [wgConfigName, wgHasConfig]);
+
+  useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
         onClose();
@@ -48,6 +74,40 @@ export function AccountModal({
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [onClose]);
+
+  const handleImportFile = async () => {
+    if (!onImportWgConfig) return;
+    setWgBusy(true);
+    setWgMessage(null);
+    setError(null);
+    try {
+      const res = await onImportWgConfig();
+      if (res.ok && res.fileName) {
+        setHasWgFile(true);
+        setCurrentWgName(res.fileName);
+        setWgEnabled(true);
+      } else if (!res.canceled && res.error) {
+        setWgMessage(res.error);
+      }
+    } catch (err) {
+      setWgMessage(err instanceof Error ? err.message : t.genericError);
+    } finally {
+      setWgBusy(false);
+    }
+  };
+
+  const handleRemoveFile = async () => {
+    if (!onRemoveWgConfig) return;
+    setWgBusy(true);
+    setWgMessage(null);
+    try {
+      await onRemoveWgConfig();
+      setHasWgFile(false);
+      setCurrentWgName(undefined);
+    } finally {
+      setWgBusy(false);
+    }
+  };
 
   const handleSubmit = async (event: FormEvent) => {
     event.preventDefault();
@@ -79,7 +139,7 @@ export function AccountModal({
     setError(null);
     setSubmitting(true);
     try {
-      await onSubmit(trimmed, color, trimmedProxy);
+      await onSubmit(trimmed, color, trimmedProxy, wgEnabled);
       onClose();
     } catch (err) {
       setError(err instanceof Error ? err.message : t.genericError);
@@ -101,7 +161,7 @@ export function AccountModal({
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-[440px] rounded-xl border border-border-strong bg-surface p-6 text-ink-primary shadow-2xl"
+        className="max-h-[90vh] w-full max-w-[460px] overflow-y-auto rounded-xl border border-border-strong bg-surface p-6 text-ink-primary shadow-2xl"
       >
         <div className="mb-5 flex items-center justify-between gap-3">
           <h2 id="account-modal-title" className="text-[17px] font-semibold text-ink-primary">
@@ -119,6 +179,7 @@ export function AccountModal({
         </div>
 
         <form onSubmit={handleSubmit} className="flex flex-col gap-5">
+          {/* Account name */}
           <div className="flex flex-col gap-2">
             <label
               htmlFor="account-name-input"
@@ -141,6 +202,7 @@ export function AccountModal({
             />
           </div>
 
+          {/* Color picker */}
           <div className="flex flex-col gap-2.5">
             <span className="text-[13px] font-medium text-ink-secondary">
               {t.markerColorLabel}
@@ -167,27 +229,124 @@ export function AccountModal({
             </div>
           </div>
 
-          <div className="flex flex-col gap-2">
-            <label
-              htmlFor="account-proxy-input"
-              className="text-[13px] font-medium text-ink-secondary"
-            >
-              {t.proxyLabel}
-            </label>
-            <input
-              id="account-proxy-input"
-              type="text"
-              dir="ltr"
-              value={proxyUrl}
-              onChange={(e) => {
-                setProxyUrl(e.target.value);
-                if (error) setError(null);
-              }}
-              placeholder={t.proxyPlaceholder}
-              className="h-10 w-full rounded-lg border border-border-subtle bg-canvas px-3 font-mono text-[12.5px] text-ink-primary placeholder:text-ink-muted transition-colors duration-150 focus:border-accent focus:outline-none"
-            />
-            <p className="text-[11.5px] leading-relaxed text-ink-muted">{t.proxyHint}</p>
+          {/* WireGuard Kill Switch (.conf) card */}
+          <div className="rounded-xl border border-border-subtle bg-canvas/70 p-3.5">
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex min-w-0 items-start gap-2.5">
+                <Shield
+                  className={`mt-0.5 h-4 w-4 shrink-0 ${
+                    wgEnabled ? 'text-emerald-400' : 'text-ink-muted'
+                  }`}
+                />
+                <div className="min-w-0">
+                  <p className="text-[13px] font-semibold text-ink-primary">{t.wgSectionTitle}</p>
+                  <p className="mt-0.5 text-[11.5px] leading-relaxed text-ink-muted">
+                    {t.wgToggleLabel}
+                  </p>
+                </div>
+              </div>
+
+              <button
+                type="button"
+                role="switch"
+                aria-checked={wgEnabled}
+                aria-label={t.wgSectionTitle}
+                onClick={() => setWgEnabled((prev) => !prev)}
+                className={`relative mt-0.5 inline-flex h-6 w-11 shrink-0 cursor-pointer items-center rounded-full transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent ${
+                  wgEnabled ? 'bg-emerald-500' : 'bg-border-strong'
+                }`}
+              >
+                <span
+                  aria-hidden="true"
+                  className={`inline-block h-4 w-4 rounded-full bg-white shadow transition-transform duration-150 ${
+                    wgEnabled
+                      ? dir === 'rtl'
+                        ? '-translate-x-6'
+                        : 'translate-x-6'
+                      : dir === 'rtl'
+                        ? '-translate-x-1'
+                        : 'translate-x-1'
+                  }`}
+                />
+              </button>
+            </div>
+
+            <p className="mt-2.5 text-[11.5px] leading-relaxed text-ink-muted">{t.wgToggleHint}</p>
+
+            {mode === 'rename' ? (
+              <div className="mt-3 flex flex-col gap-2 border-t border-border-subtle pt-3">
+                <div className="flex items-center justify-between gap-2 rounded-lg border border-border-subtle bg-surface px-2.5 py-2">
+                  <span className="flex min-w-0 items-center gap-2 text-[12px]">
+                    <FileKey2 className="h-3.5 w-3.5 shrink-0 text-ink-muted" />
+                    <span
+                      dir={hasWgFile ? 'ltr' : dir}
+                      className={`truncate ${
+                        hasWgFile ? 'font-mono text-ink-primary' : 'text-ink-muted'
+                      }`}
+                    >
+                      {hasWgFile ? currentWgName || 'wireguard.conf' : t.wgNoConfig}
+                    </span>
+                  </span>
+
+                  {hasWgFile && (
+                    <button
+                      type="button"
+                      onClick={() => void handleRemoveFile()}
+                      disabled={wgBusy}
+                      title={t.wgRemoveFile}
+                      aria-label={t.wgRemoveFile}
+                      className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded text-ink-muted transition-colors hover:bg-danger-bg/50 hover:text-danger disabled:opacity-40"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </button>
+                  )}
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => void handleImportFile()}
+                  disabled={wgBusy}
+                  className="inline-flex h-9 w-full items-center justify-center gap-2 rounded-lg border border-border-strong bg-surface-raised px-3 text-[12.5px] font-medium text-ink-primary transition-colors hover:border-accent/60 hover:bg-surface-hover disabled:opacity-50"
+                >
+                  <Upload className="h-3.5 w-3.5 shrink-0" />
+                  <span>{hasWgFile ? t.wgReplaceFile : t.wgSelectFile}</span>
+                </button>
+
+                {wgMessage && (
+                  <p role="alert" className="text-[11.5px] text-danger">
+                    {wgMessage}
+                  </p>
+                )}
+              </div>
+            ) : (
+              <p className="mt-2.5 border-t border-border-subtle pt-2.5 text-[11.5px] text-ink-secondary">
+                {t.wgSaveFirstHint}
+              </p>
+            )}
           </div>
+
+          {/* Collapsible manual proxy fallback */}
+          <details className="group rounded-lg border border-border-subtle bg-canvas/40 px-3 py-2">
+            <summary className="flex cursor-pointer list-none items-center justify-between gap-2 text-[12px] font-medium text-ink-secondary hover:text-ink-primary">
+              <span>{t.advancedProxyToggle}</span>
+              <ChevronDown className="h-3.5 w-3.5 shrink-0 transition-transform group-open:rotate-180" />
+            </summary>
+            <div className="mt-3 flex flex-col gap-2 pb-1">
+              <input
+                id="account-proxy-input"
+                type="text"
+                dir="ltr"
+                value={proxyUrl}
+                onChange={(e) => {
+                  setProxyUrl(e.target.value);
+                  if (error) setError(null);
+                }}
+                placeholder={t.proxyPlaceholder}
+                className="h-9 w-full rounded-lg border border-border-subtle bg-canvas px-3 font-mono text-[12px] text-ink-primary placeholder:text-ink-muted transition-colors duration-150 focus:border-accent focus:outline-none"
+              />
+              <p className="text-[11px] leading-relaxed text-ink-muted">{t.proxyHint}</p>
+            </div>
+          </details>
 
           {error && (
             <p role="alert" className="text-[12.5px] text-danger">
@@ -195,7 +354,7 @@ export function AccountModal({
             </p>
           )}
 
-          <div className="mt-1 flex items-center justify-end gap-2.5 pt-2">
+          <div className="mt-1 flex items-center justify-end gap-2.5 pt-1">
             <button
               type="button"
               onClick={onClose}

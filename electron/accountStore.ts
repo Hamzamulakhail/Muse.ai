@@ -138,6 +138,13 @@ export class AccountStore {
           proxyUrl = '';
         }
 
+        const wgEnabled = Boolean(entry.wgEnabled);
+        const wgHasConfig = Boolean(entry.wgHasConfig);
+        const wgConfigName =
+          typeof entry.wgConfigName === 'string' && entry.wgConfigName.trim()
+            ? entry.wgConfigName.trim().slice(0, 80)
+            : undefined;
+
         seenIds.add(entry.id);
         const nowIso = new Date().toISOString();
         accounts.push({
@@ -145,6 +152,9 @@ export class AccountStore {
           name: sanitizeAccountName(entry.name),
           color: sanitizeColor(entry.color, accounts.length),
           ...(proxyUrl ? { proxyUrl } : {}),
+          ...(wgEnabled ? { wgEnabled } : {}),
+          ...(wgHasConfig ? { wgHasConfig } : {}),
+          ...(wgConfigName ? { wgConfigName } : {}),
           createdAt: typeof entry.createdAt === 'string' ? entry.createdAt : nowIso,
           lastUsedAt: typeof entry.lastUsedAt === 'string' ? entry.lastUsedAt : nowIso,
         });
@@ -197,16 +207,23 @@ export class AccountStore {
     return found ? { ...found } : undefined;
   }
 
-  createAccount(nameInput: unknown, colorInput?: unknown, proxyInput?: unknown): Account {
+  createAccount(
+    nameInput: unknown,
+    colorInput?: unknown,
+    proxyInput?: unknown,
+    wgEnabledInput?: unknown,
+  ): Account {
     const name = sanitizeAccountName(nameInput);
     const color = sanitizeColor(colorInput, this.data.accounts.length);
     const proxyUrl = sanitizeProxyUrl(proxyInput);
+    const wgEnabled = Boolean(wgEnabledInput);
     const now = new Date().toISOString();
     const account: Account = {
       id: crypto.randomUUID(),
       name,
       color,
       ...(proxyUrl ? { proxyUrl } : {}),
+      ...(wgEnabled ? { wgEnabled } : {}),
       createdAt: now,
       lastUsedAt: now,
     };
@@ -221,6 +238,7 @@ export class AccountStore {
     nameInput: unknown,
     colorInput?: unknown,
     proxyInput?: unknown,
+    wgEnabledInput?: unknown,
   ): Account {
     if (!isValidAccountId(idInput)) {
       throw new Error('Invalid account ID.');
@@ -240,6 +258,59 @@ export class AccountStore {
       } else {
         delete target.proxyUrl;
       }
+    }
+    if (wgEnabledInput !== undefined) {
+      if (wgEnabledInput) {
+        target.wgEnabled = true;
+      } else {
+        delete target.wgEnabled;
+      }
+    }
+    this.save();
+    return { ...target };
+  }
+
+  setWgConfig(idInput: unknown, fileName: string): Account {
+    if (!isValidAccountId(idInput)) {
+      throw new Error('Invalid account ID.');
+    }
+    const target = this.data.accounts.find((acc) => acc.id === idInput);
+    if (!target) {
+      throw new Error('Account not found.');
+    }
+    target.wgHasConfig = true;
+    target.wgConfigName = fileName.trim().slice(0, 80) || 'wireguard.conf';
+    target.wgEnabled = true;
+    this.save();
+    return { ...target };
+  }
+
+  clearWgConfig(idInput: unknown): Account {
+    if (!isValidAccountId(idInput)) {
+      throw new Error('Invalid account ID.');
+    }
+    const target = this.data.accounts.find((acc) => acc.id === idInput);
+    if (!target) {
+      throw new Error('Account not found.');
+    }
+    delete target.wgHasConfig;
+    delete target.wgConfigName;
+    this.save();
+    return { ...target };
+  }
+
+  setWgEnabled(idInput: unknown, enabled: boolean): Account {
+    if (!isValidAccountId(idInput)) {
+      throw new Error('Invalid account ID.');
+    }
+    const target = this.data.accounts.find((acc) => acc.id === idInput);
+    if (!target) {
+      throw new Error('Account not found.');
+    }
+    if (enabled) {
+      target.wgEnabled = true;
+    } else {
+      delete target.wgEnabled;
     }
     this.save();
     return { ...target };

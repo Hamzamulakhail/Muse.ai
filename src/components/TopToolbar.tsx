@@ -6,6 +6,7 @@ import {
   PanelLeftOpen,
   Power,
   RotateCw,
+  ShieldCheck,
 } from 'lucide-react';
 import { getStrings, getTextDir } from '../lib/i18n';
 import {
@@ -110,6 +111,12 @@ export function TopToolbar({
             >
               {isOpen ? host : t.statusClosed}
             </span>
+            {activeAccount.wgEnabled && isOpen && (
+              <ShieldCheck
+                aria-label="WireGuard Kill Switch active"
+                className="h-3.5 w-3.5 shrink-0 text-emerald-400"
+              />
+            )}
             {isLoading && (
               <>
                 <span aria-hidden="true" className="text-ink-muted">

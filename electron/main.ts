@@ -1,6 +1,7 @@
 import {
   app,
   BrowserWindow,
+  dialog,
   ipcMain,
   Menu,
   session,
@@ -24,11 +25,13 @@ import {
   type UpdateState,
 } from '../src/types/account';
 import { AccountStore, isValidAccountId } from './accountStore';
+import { WireGuardManager } from './wireguardManager';
 
 const STATE_CHANGED_CHANNEL = 'muse:state-changed';
 
 let mainWindow: BrowserWindow | null = null;
 let accountStore: AccountStore | null = null;
+let wgManager: WireGuardManager | null = null;
 let overlayOpen = false;
 let currentSidebarWidth = SIDEBAR_WIDTH;
 let statePushTimer: NodeJS.Timeout | null = null;
@@ -89,6 +92,8 @@ function getDefaultViewState(accountId: string): AccountViewState {
     title: '',
     url: MUSE_HOME_URL,
     error: null,
+    wgStatus: 'off',
+    wgError: null,
   };
 }
 
@@ -193,7 +198,11 @@ function syncViewVisibilityAndBounds(): void {
  * Installs a hard network gate and strict privacy defaults on an account session.
  * When the account is closed, ALL outbound requests from this partition are cancelled.
  */
-async function configureSessionSecurity(accountId: string, proxyUrl?: string): Promise<Electron.Session> {
+async function configureSessionSecurity(
+  accountId: string,
+  proxyUrl?: string,
+  strictNoBypass = false,
+): Promise<Electron.Session> {
   const partition = getPartitionName(accountId);
   const viewSession = session.fromPartition(partition);
 
@@ -222,7 +231,10 @@ async function configureSessionSecurity(accountId: string, proxyUrl?: string): P
 
   // Apply optional user-supplied per-account proxy (or reset to direct/system when empty).
   if (proxyUrl && proxyUrl.trim()) {
-    await viewSession.setProxy({ proxyRules: proxyUrl.trim(), proxyBypassRules: '<local>' });
+    await viewSession.setProxy({
+      proxyRules: proxyUrl.trim(),
+      proxyBypassRules: strictNoBypass ? '' : '<local>',
+    });
   } else {
     await viewSession.setProxy({ mode: 'system' });
   }
@@ -268,7 +280,63 @@ async function openAccountView(accountId: string): Promise<void> {
   const account = accountStore.getAccount(accountId);
   if (!account) return;
 
-  await configureSessionSecurity(accountId, account.proxyUrl);
+  const state = getViewState(accountId);
+
+  // STRICT KILL SWITCH: if WireGuard is enabled for this account, it MUST NOT open or unlock
+  // network access until the WireGuard tunnel is verified connected and reachable.
+  if (account.wgEnabled) {
+    unlockedPartitions.delete(accountId);
+    state.isOpen = false;
+    state.isLoading = false;
+    state.error = null;
+    state.wgError = null;
+
+    if (!account.wgHasConfig || !wgManager || !wgManager.hasConfig(accountId)) {
+      await configureSessionSecurity(accountId, 'socks5://127.0.0.1:1', true);
+      state.wgStatus = 'error';
+      state.wgError = 'NO_CONFIG';
+      pushState(true);
+      return;
+    }
+
+    state.wgStatus = 'connecting';
+    pushState(true);
+
+    const tunnel = await wgManager.startAndVerify(accountId);
+    // Abort silently if user closed the account, deleted it, or toggled Kill Switch off while connecting.
+    const latestAccount = accountStore.getAccount(accountId);
+    if (!latestAccount || !latestAccount.wgEnabled || state.wgStatus !== 'connecting') {
+      wgManager.stopTunnel(accountId);
+      if (state.wgStatus === 'connecting') {
+        state.wgStatus = 'off';
+        state.wgError = null;
+        pushState(true);
+      }
+      return;
+    }
+
+    if (!tunnel.ok) {
+      // Fail CLOSED: lock partition to a closed loopback port so zero real IP packets can ever leak.
+      await configureSessionSecurity(accountId, 'socks5://127.0.0.1:1', true);
+      state.isOpen = false;
+      state.isLoading = false;
+      state.wgStatus = 'error';
+      state.wgError = tunnel.errorCode;
+      pushState(true);
+      return;
+    }
+
+    // Tunnel verified healthy! Force ALL traffic for this account strictly through loopback SOCKS5 (no bypass).
+    await configureSessionSecurity(accountId, tunnel.proxyUrl, true);
+    state.wgStatus = 'connected';
+    state.wgError = null;
+  } else {
+    wgManager?.stopTunnel(accountId);
+    await configureSessionSecurity(accountId, account.proxyUrl, false);
+    state.wgStatus = 'off';
+    state.wgError = null;
+  }
+
   unlockedPartitions.add(accountId);
 
   const partition = getPartitionName(accountId);
@@ -294,7 +362,6 @@ async function openAccountView(accountId: string): Promise<void> {
   // Prevent WebRTC from leaking local/public IP addresses outside any configured proxy.
   wc.setWebRTCIPHandlingPolicy('disable_non_proxied_udp');
 
-  const state = getViewState(accountId);
   state.isOpen = true;
   state.isLoading = true;
   state.error = null;
@@ -404,8 +471,13 @@ async function openAccountView(accountId: string): Promise<void> {
  * Closes an account's WebContentsView, drops all active sockets/connections, and locks its partition
  * against any further outbound requests — while preserving saved cookies & login session on disk.
  */
-async function closeAccountView(accountId: string, clearData = false): Promise<void> {
+async function closeAccountView(
+  accountId: string,
+  clearData = false,
+  preserveWgError?: { status: 'error'; error: string },
+): Promise<void> {
   unlockedPartitions.delete(accountId);
+  wgManager?.stopTunnel(accountId);
 
   const popups = accountPopupWindows.get(accountId);
   if (popups) {
@@ -437,6 +509,7 @@ async function closeAccountView(accountId: string, clearData = false): Promise<v
   }
 
   if (clearData) {
+    wgManager?.deleteConfig(accountId);
     await viewSession.clearStorageData();
     await viewSession.clearCache();
     accountViewStates.delete(accountId);
@@ -449,6 +522,8 @@ async function closeAccountView(accountId: string, clearData = false): Promise<v
       canGoBack: false,
       canGoForward: false,
       error: null,
+      wgStatus: preserveWgError ? preserveWgError.status : 'off',
+      wgError: preserveWgError ? preserveWgError.error : null,
     });
   }
 }
@@ -531,8 +606,17 @@ function registerIpcHandlers(): void {
   ipcMain.handle('muse:create-account', async (event, input: CreateAccountInput) => {
     assertAuthorizedSender(event);
     if (!accountStore) throw new Error('Store unavailable');
-    const account = accountStore.createAccount(input?.name, input?.color, input?.proxyUrl);
-    await configureSessionSecurity(account.id, account.proxyUrl);
+    const account = accountStore.createAccount(
+      input?.name,
+      input?.color,
+      input?.proxyUrl,
+      input?.wgEnabled,
+    );
+    await configureSessionSecurity(
+      account.id,
+      account.wgEnabled ? 'socks5://127.0.0.1:1' : account.proxyUrl,
+      Boolean(account.wgEnabled),
+    );
     // Keep newly created accounts closed until user clicks Open (zero surprise connections).
     syncViewVisibilityAndBounds();
     const snapshot = buildSnapshot();
@@ -543,13 +627,23 @@ function registerIpcHandlers(): void {
   ipcMain.handle('muse:rename-account', async (event, input: UpdateAccountInput) => {
     assertAuthorizedSender(event);
     if (!accountStore) throw new Error('Store unavailable');
+    const previous = isValidAccountId(input?.id) ? accountStore.getAccount(input.id) : undefined;
     const updated = accountStore.renameAccount(
       input?.id,
       input?.name,
       input?.color,
       input?.proxyUrl,
+      input?.wgEnabled,
     );
-    await configureSessionSecurity(updated.id, updated.proxyUrl);
+    const wgChanged = Boolean(previous?.wgEnabled) !== Boolean(updated.wgEnabled);
+    if (wgChanged && accountViews.has(updated.id)) {
+      await closeAccountView(updated.id, false);
+    }
+    if (!updated.wgEnabled) {
+      await configureSessionSecurity(updated.id, updated.proxyUrl, false);
+    } else if (!accountViews.has(updated.id)) {
+      await configureSessionSecurity(updated.id, 'socks5://127.0.0.1:1', true);
+    }
     const snapshot = buildSnapshot();
     pushState(true);
     return snapshot;
@@ -559,12 +653,115 @@ function registerIpcHandlers(): void {
     assertAuthorizedSender(event);
     if (!accountStore) throw new Error('Store unavailable');
     const { deleted } = accountStore.deleteAccount(input?.id);
+    wgManager?.deleteConfig(deleted.id);
     await closeAccountView(deleted.id, Boolean(input?.clearData));
     syncViewVisibilityAndBounds();
     const snapshot = buildSnapshot();
     pushState(true);
     return snapshot;
   });
+
+  ipcMain.handle('muse:import-wg-config', async (event, accountId: unknown) => {
+    assertAuthorizedSender(event);
+    if (!accountStore || !wgManager || !mainWindow || mainWindow.isDestroyed()) {
+      return { ok: false, error: 'Unavailable', snapshot: buildSnapshot() };
+    }
+    if (!isValidAccountId(accountId) || !accountStore.getAccount(accountId)) {
+      return { ok: false, error: 'Invalid account', snapshot: buildSnapshot() };
+    }
+
+    const prevOverlay = overlayOpen;
+    overlayOpen = true;
+    syncViewVisibilityAndBounds();
+    const result = await dialog.showOpenDialog(mainWindow, {
+      title: 'Select WireGuard Configuration (.conf)',
+      properties: ['openFile'],
+      filters: [{ name: 'WireGuard Config', extensions: ['conf'] }],
+    });
+    overlayOpen = prevOverlay;
+    syncViewVisibilityAndBounds();
+
+    if (result.canceled || result.filePaths.length === 0) {
+      return { ok: false, canceled: true, snapshot: buildSnapshot() };
+    }
+
+    const saved = wgManager.saveConfig(accountId, result.filePaths[0]);
+    if (!saved.ok) {
+      return { ok: false, error: saved.error, snapshot: buildSnapshot() };
+    }
+
+    accountStore.setWgConfig(accountId, saved.fileName);
+    // Close live view so the next Open cleanly connects through the newly selected .conf file.
+    if (accountViews.has(accountId)) {
+      await closeAccountView(accountId, false);
+    } else {
+      wgManager.stopTunnel(accountId);
+      const state = getViewState(accountId);
+      state.wgStatus = 'off';
+      state.wgError = null;
+    }
+    await configureSessionSecurity(accountId, 'socks5://127.0.0.1:1', true);
+    const snapshot = buildSnapshot();
+    pushState(true);
+    return { ok: true, fileName: saved.fileName, snapshot };
+  });
+
+  ipcMain.handle('muse:remove-wg-config', async (event, accountId: unknown) => {
+    assertAuthorizedSender(event);
+    if (!accountStore) throw new Error('Store unavailable');
+    if (!isValidAccountId(accountId) || !accountStore.getAccount(accountId)) {
+      return buildSnapshot();
+    }
+    const account = accountStore.clearWgConfig(accountId);
+    wgManager?.deleteConfig(accountId);
+    if (account.wgEnabled) {
+      await closeAccountView(accountId, false, { status: 'error', error: 'NO_CONFIG' });
+      await configureSessionSecurity(accountId, 'socks5://127.0.0.1:1', true);
+    } else {
+      const state = getViewState(accountId);
+      state.wgStatus = 'off';
+      state.wgError = null;
+      await configureSessionSecurity(accountId, account.proxyUrl, false);
+    }
+    syncViewVisibilityAndBounds();
+    const snapshot = buildSnapshot();
+    pushState(true);
+    return snapshot;
+  });
+
+  ipcMain.handle(
+    'muse:toggle-wg-enabled',
+    async (event, payload: { accountId?: unknown; enabled?: unknown }) => {
+      assertAuthorizedSender(event);
+      if (!accountStore) throw new Error('Store unavailable');
+      if (!isValidAccountId(payload?.accountId) || !accountStore.getAccount(payload.accountId)) {
+        return buildSnapshot();
+      }
+      const enabled = Boolean(payload.enabled);
+      const updated = accountStore.setWgEnabled(payload.accountId, enabled);
+
+      // Immediately close any live session when Kill Switch state changes so there is zero silent leak.
+      if (accountViews.has(updated.id)) {
+        await closeAccountView(updated.id, false);
+      } else {
+        wgManager?.stopTunnel(updated.id);
+        const state = getViewState(updated.id);
+        state.wgStatus = 'off';
+        state.wgError = null;
+      }
+
+      if (enabled) {
+        await configureSessionSecurity(updated.id, 'socks5://127.0.0.1:1', true);
+      } else {
+        await configureSessionSecurity(updated.id, updated.proxyUrl, false);
+      }
+
+      syncViewVisibilityAndBounds();
+      const snapshot = buildSnapshot();
+      pushState(true);
+      return snapshot;
+    },
+  );
 
   ipcMain.handle('muse:select-account', (event, id: unknown) => {
     assertAuthorizedSender(event);
@@ -873,17 +1070,36 @@ if (!gotSingleInstanceLock) {
 
   app.whenReady().then(async () => {
     app.setAppUserModelId('com.rmautomation.musemultipleaccounts');
-    accountStore = new AccountStore(app.getPath('userData'));
+    const userDataDir = app.getPath('userData');
+    accountStore = new AccountStore(userDataDir);
+    wgManager = new WireGuardManager(userDataDir, (accountId) => {
+      // Unexpected tunnel exit mid-session: immediately trigger fail-closed Kill Switch!
+      void (async () => {
+        await configureSessionSecurity(accountId, 'socks5://127.0.0.1:1', true);
+        await closeAccountView(accountId, false, { status: 'error', error: 'TUNNEL_DROPPED' });
+        syncViewVisibilityAndBounds();
+        pushState(true);
+      })();
+    });
     currentSidebarWidth = accountStore.getData().sidebarWidth;
     // Pre-lock every saved account partition before creating any window so zero traffic leaks.
     for (const account of accountStore.getData().accounts) {
-      await configureSessionSecurity(account.id, account.proxyUrl);
+      await configureSessionSecurity(
+        account.id,
+        account.wgEnabled ? 'socks5://127.0.0.1:1' : account.proxyUrl,
+        Boolean(account.wgEnabled),
+      );
     }
     registerIpcHandlers();
     createMainWindow();
   });
 
+  app.on('before-quit', () => {
+    wgManager?.stopAll();
+  });
+
   app.on('window-all-closed', () => {
+    wgManager?.stopAll();
     if (process.platform !== 'darwin') {
       app.quit();
     }

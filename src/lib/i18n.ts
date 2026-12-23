@@ -1,4 +1,4 @@
-import type { AppLanguage } from '../types/account';
+import type { AppLanguage, WireGuardErrorCode } from '../types/account';
 
 export interface UIStrings {
   windowTitle: string;
@@ -17,11 +17,16 @@ export interface UIStrings {
   closeAccount: string;
   openAll: string;
   closeAll: string;
+  moreActions: string;
 
   statusOpen: string;
   statusLoading: string;
   statusClosed: string;
   statusError: string;
+  statusWgConnecting: string;
+  statusWgProtected: string;
+  statusWgArmed: string;
+  statusWgError: string;
 
   rename: string;
   edit: string;
@@ -31,6 +36,7 @@ export interface UIStrings {
   add: string;
   retry: string;
   close: string;
+  openSettings: string;
 
   addModalTitle: string;
   renameModalTitle: string;
@@ -39,10 +45,29 @@ export interface UIStrings {
   accountNameRequired: string;
   accountNameTooLong: string;
   markerColorLabel: string;
+  advancedProxyToggle: string;
   proxyLabel: string;
   proxyPlaceholder: string;
   proxyHint: string;
   proxyInvalid: string;
+
+  wgSectionTitle: string;
+  wgToggleLabel: string;
+  wgToggleHint: string;
+  wgConfigLabel: string;
+  wgNoConfig: string;
+  wgSelectFile: string;
+  wgReplaceFile: string;
+  wgRemoveFile: string;
+  wgSaveFirstHint: string;
+  wgQuickOn: string;
+  wgQuickOff: string;
+  wgBlockedTitle: string;
+  wgBlockedBody: string;
+  wgTurnOffHint: string;
+  wgConnectingTitle: string;
+  wgConnectingBody: string;
+  wgErrorText: (code?: WireGuardErrorCode | string | null) => string;
 
   deleteModalTitle: string;
   deleteModalBody: (name: string) => string;
@@ -60,7 +85,7 @@ export interface UIStrings {
   openInBrowser: string;
 
   languageLabel: string;
-  privacyShort: string;
+  poweredBy: string;
 
   closedAccountTitle: string;
   closedAccountBody: string;
@@ -99,6 +124,44 @@ export interface UIStrings {
   genericError: string;
 }
 
+function getWgErrorPashto(code?: WireGuardErrorCode | string | null): string {
+  switch (code) {
+    case 'NO_CONFIG':
+      return 'د WireGuard فایل (.conf) نه دی انتخاب شوی. مهرباني وکړئ فایل ورکړئ یا دا تڼۍ بنده کړئ.';
+    case 'BINARY_MISSING':
+      return 'د wireproxy.exe وسیله په دې سافټویر کې ونه موندل شوه. وروستۍ Windows نسخه انسټال کړئ.';
+    case 'INVALID_CONFIG':
+      return 'دا .conf فایل سم نه دی یا نیمګړی دی. مهرباني وکړئ نوی فایل انتخاب کړئ.';
+    case 'START_FAILED':
+      return 'د WireGuard تونل پیل نه شو. فایل وګورئ یا نوی کانفیګ ورکړئ.';
+    case 'TIMEOUT':
+      return 'تونل وصل نه شو — کېدای شي .conf فایل اکسپیر وي یا انټرنیټ کمزوری وي.';
+    case 'TUNNEL_DROPPED':
+      return 'د کار پر مهال د WireGuard اړیکه پرې شوه. ستاسو اصلي IP د خوندي پاتې کېدو لپاره اکونټ سمدستي بند شو.';
+    default:
+      return code ? String(code) : 'د WireGuard تونل وصل نه شو.';
+  }
+}
+
+function getWgErrorEnglish(code?: WireGuardErrorCode | string | null): string {
+  switch (code) {
+    case 'NO_CONFIG':
+      return 'No WireGuard (.conf) file is selected. Import a file or turn off the Kill Switch.';
+    case 'BINARY_MISSING':
+      return 'wireproxy.exe was not found in this build. Please install the latest Windows release.';
+    case 'INVALID_CONFIG':
+      return 'The selected .conf file is invalid or incomplete. Please import a valid file.';
+    case 'START_FAILED':
+      return 'Could not start the WireGuard tunnel. Check your .conf file and try again.';
+    case 'TIMEOUT':
+      return 'Tunnel could not connect — the .conf file may be expired or your connection timed out.';
+    case 'TUNNEL_DROPPED':
+      return 'WireGuard tunnel dropped mid-session. Account was closed immediately to protect your real IP.';
+    default:
+      return code ? String(code) : 'WireGuard tunnel failed to connect.';
+  }
+}
+
 const ps: UIStrings = {
   windowTitle: 'Muse Multiple Accounts — میوز حسابونه',
   appName: 'Muse Multiple Accounts',
@@ -117,11 +180,16 @@ const ps: UIStrings = {
   closeAccount: 'بندول',
   openAll: 'ټول خلاص',
   closeAll: 'ټول بند',
+  moreActions: 'نور انتخابونه',
 
   statusOpen: 'خلاص',
   statusLoading: 'بارېږي...',
   statusClosed: 'بند · آفلاین',
   statusError: 'ستونزه',
+  statusWgConnecting: 'WG وصلېږي...',
+  statusWgProtected: 'خلاص · WG',
+  statusWgArmed: 'بند · WG تیار',
+  statusWgError: 'WG وصل نه شو',
 
   rename: 'تنظیمات',
   edit: 'سمول',
@@ -131,6 +199,7 @@ const ps: UIStrings = {
   add: 'اضافه کول',
   retry: 'بیا هڅه کول',
   close: 'بندول',
+  openSettings: 'تنظیمات / فایل بدلول',
 
   addModalTitle: 'نوی حساب اضافه کړئ',
   renameModalTitle: 'د حساب تنظیمات',
@@ -139,11 +208,33 @@ const ps: UIStrings = {
   accountNameRequired: 'مهرباني وکړئ د حساب نوم ولیکئ.',
   accountNameTooLong: 'د حساب نوم باید تر ۶۰ تورو زیات نه وي.',
   markerColorLabel: 'د پېژندنې رنګ',
+  advancedProxyToggle: 'پرمختللی: دستی Proxy ادرس (اختیاري)',
   proxyLabel: 'جلا Proxy (اختیاري)',
   proxyPlaceholder: 'لکه: http://127.0.0.1:8080 یا socks5://host:port',
   proxyHint:
-    'که د دې حساب لپاره جلا IP/Proxy کاروئ، دلته یې ولیکئ. پټنوم مه پکې لیکئ. که خالي وي عادي اړیکه کارول کېږي.',
+    'که د WireGuard پر ځای جلا Proxy کاروئ، دلته یې ولیکئ. پټنوم مه پکې لیکئ.',
   proxyInvalid: 'پراکسی باید د http://، https://، socks4:// یا socks5:// په بڼه وي.',
+
+  wgSectionTitle: 'WireGuard Kill Switch (.conf)',
+  wgToggleLabel: 'د WireGuard سخت خوندیتوب (یوازې د دې اکونټ لپاره)',
+  wgToggleHint:
+    'کله چې دا چالان (ON) وي، ترڅو چې تونل رښتیا وصل شوی نه وي اکونټ به هیڅکله خلاص نه شي — حتی که فایل اکسپیر یا خراب وي. ستاسو د کمپیوټر نور انټرنیټ نه بدلوي.',
+  wgConfigLabel: 'انتخاب شوی فایل',
+  wgNoConfig: 'کوم .conf فایل نه دی انتخاب شوی',
+  wgSelectFile: 'فایل انتخاب کړئ (.conf)',
+  wgReplaceFile: 'نوی فایل انتخاب',
+  wgRemoveFile: 'فایل لرې کول',
+  wgSaveFirstHint: 'لومړی حساب جوړ کړئ، بیا یې په تنظیماتو کې .conf فایل ورکړئ.',
+  wgQuickOn: 'WireGuard بند کړئ',
+  wgQuickOff: 'WireGuard چالان کړئ',
+  wgBlockedTitle: 'اکونټ د خوندیتوب لپاره بند پاتې شو',
+  wgBlockedBody:
+    'دا اکونټ ستاسو د اصلي IP د خوندي ساتلو لپاره خلاص نه شو. نوی سم .conf فایل ورکړئ یا د WireGuard تڼۍ بنده کړئ.',
+  wgTurnOffHint: 'تاسو کولای شئ مستقیم له تنظیماتو یا ⋮ مینو څخه WireGuard بند کړئ.',
+  wgConnectingTitle: 'د WireGuard تونل وصلېږي...',
+  wgConnectingBody:
+    'مهرباني وکړئ یو څو ثانیې صبر وکړئ. ترڅو چې اتصال تایید شوی نه وي، اکونټ به خلاص نه شي.',
+  wgErrorText: getWgErrorPashto,
 
   deleteModalTitle: 'حساب حذف کړئ؟',
   deleteModalBody: (name: string) =>
@@ -163,8 +254,7 @@ const ps: UIStrings = {
   openInBrowser: 'په براوزر کې خلاصول',
 
   languageLabel: 'ژبه',
-  privacyShort:
-    'بند حسابونه هیڅ انټرنیټ یا IP ته لاسرسی نه لري. پټنومونه نه لوستل کېږي او نه خوندي کېږي.',
+  poweredBy: 'Powered By Rafiullah Mulakhail',
 
   closedAccountTitle: 'دا حساب اوس بند دی',
   closedAccountBody:
@@ -229,11 +319,16 @@ const en: UIStrings = {
   closeAccount: 'Close',
   openAll: 'Open all',
   closeAll: 'Close all',
+  moreActions: 'More actions',
 
   statusOpen: 'Open',
   statusLoading: 'Loading...',
   statusClosed: 'Closed · Offline',
   statusError: 'Error',
+  statusWgConnecting: 'WG connecting...',
+  statusWgProtected: 'Open · WG',
+  statusWgArmed: 'Closed · WG ready',
+  statusWgError: 'WG failed',
 
   rename: 'Settings',
   edit: 'Edit',
@@ -243,6 +338,7 @@ const en: UIStrings = {
   add: 'Add',
   retry: 'Retry',
   close: 'Close',
+  openSettings: 'Settings / Replace file',
 
   addModalTitle: 'Add new account',
   renameModalTitle: 'Account settings',
@@ -251,11 +347,33 @@ const en: UIStrings = {
   accountNameRequired: 'Please enter an account name.',
   accountNameTooLong: 'Account name must be 60 characters or fewer.',
   markerColorLabel: 'Marker color',
+  advancedProxyToggle: 'Advanced: Manual proxy URL (optional)',
   proxyLabel: 'Separate proxy (optional)',
   proxyPlaceholder: 'e.g. http://127.0.0.1:8080 or socks5://host:port',
   proxyHint:
-    'Optional dedicated proxy for this account only. Do not enter passwords here. Leave blank for your normal connection.',
+    'Optional manual proxy if not using WireGuard. Do not enter passwords here.',
   proxyInvalid: 'Proxy must use http://, https://, socks4://, or socks5://.',
+
+  wgSectionTitle: 'WireGuard Kill Switch (.conf)',
+  wgToggleLabel: 'Require WireGuard for this account only',
+  wgToggleHint:
+    'When ON, this account will NEVER open until its WireGuard tunnel connects — expired or broken files stay safely locked offline. Your computer internet is never changed.',
+  wgConfigLabel: 'Selected config',
+  wgNoConfig: 'No .conf file selected',
+  wgSelectFile: 'Select .conf file',
+  wgReplaceFile: 'Replace file',
+  wgRemoveFile: 'Remove',
+  wgSaveFirstHint: 'Create the account first, then attach a .conf file in Settings.',
+  wgQuickOn: 'Turn off WireGuard',
+  wgQuickOff: 'Turn on WireGuard',
+  wgBlockedTitle: 'Account stayed closed for your safety',
+  wgBlockedBody:
+    'To prevent leaking your real IP, this account was blocked from opening. Replace the .conf file or turn off WireGuard.',
+  wgTurnOffHint: 'You can turn off WireGuard anytime from Settings or the ⋮ menu.',
+  wgConnectingTitle: 'Connecting WireGuard tunnel...',
+  wgConnectingBody:
+    'Please wait a few seconds while the tunnel is verified. The account will only open once connected.',
+  wgErrorText: getWgErrorEnglish,
 
   deleteModalTitle: 'Delete account?',
   deleteModalBody: (name: string) =>
@@ -275,8 +393,7 @@ const en: UIStrings = {
   openInBrowser: 'Open in browser',
 
   languageLabel: 'Language',
-  privacyShort:
-    'Closed accounts have zero internet or IP access. Passwords are never read or saved.',
+  poweredBy: 'Powered By Rafiullah Mulakhail',
 
   closedAccountTitle: 'This account is closed',
   closedAccountBody:

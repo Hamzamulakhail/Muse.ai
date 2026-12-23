@@ -28,6 +28,23 @@ jobs:
       - name: Install dependencies
         run: npm install --no-audit --no-fund --legacy-peer-deps
 
+      - name: Download wireproxy.exe for per-account WireGuard tunnels
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          New-Item -ItemType Directory -Force -Path build/bin | Out-Null
+          New-Item -ItemType Directory -Force -Path _wg_tmp | Out-Null
+          $url = "https://github.com/windtf/wireproxy/releases/download/v1.1.3/wireproxy_windows_amd64.tar.gz"
+          Invoke-WebRequest -Uri $url -OutFile _wg_tmp/wireproxy.tar.gz
+          tar -xzf _wg_tmp/wireproxy.tar.gz -C _wg_tmp
+          $exe = Get-ChildItem -Path _wg_tmp -Recurse -Filter "wireproxy.exe" | Select-Object -First 1
+          if (-not $exe) {
+            throw "wireproxy.exe was not found inside wireproxy_windows_amd64.tar.gz"
+          }
+          Move-Item -Force -Path $exe.FullName -Destination "build/bin/wireproxy.exe"
+          Remove-Item -Recurse -Force _wg_tmp
+          Get-Item build/bin/wireproxy.exe | Select-Object Name, Length
+
       - name: Build renderer and Electron bundles
         run: node scripts/build-electron.mjs --all
 

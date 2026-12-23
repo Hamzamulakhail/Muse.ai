@@ -33,9 +33,9 @@ const INITIAL_SNAPSHOT: AppSnapshot = {
   sidebarWidth: SIDEBAR_WIDTH,
   language: 'ps',
   viewStates: {},
-  updateState: { status: 'idle', currentVersion: '1.2.0' },
+  updateState: { status: 'idle', currentVersion: '1.3.0' },
   isElectron: false,
-  appVersion: '1.2.0',
+  appVersion: '1.3.0',
 };
 
 export default function App() {
@@ -155,16 +155,41 @@ export default function App() {
   );
 
   const handleCreateAccount = useCallback(
-    async (name: string, color: string, proxyUrl: string) => {
-      const next = await api.createAccount({ name, color, proxyUrl });
+    async (name: string, color: string, proxyUrl: string, wgEnabled: boolean) => {
+      const next = await api.createAccount({ name, color, proxyUrl, wgEnabled });
       setSnapshot(next);
     },
     [api],
   );
 
   const handleUpdateAccount = useCallback(
-    async (id: string, name: string, color: string, proxyUrl: string) => {
-      const next = await api.renameAccount({ id, name, color, proxyUrl });
+    async (id: string, name: string, color: string, proxyUrl: string, wgEnabled: boolean) => {
+      const next = await api.renameAccount({ id, name, color, proxyUrl, wgEnabled });
+      setSnapshot(next);
+    },
+    [api],
+  );
+
+  const handleToggleWg = useCallback(
+    async (id: string, enabled: boolean) => {
+      const next = await api.toggleWgEnabled(id, enabled);
+      setSnapshot(next);
+    },
+    [api],
+  );
+
+  const handleImportWgConfig = useCallback(
+    async (id: string) => {
+      const res = await api.importWgConfig(id);
+      setSnapshot(res.snapshot);
+      return { ok: res.ok, canceled: res.canceled, fileName: res.fileName, error: res.error };
+    },
+    [api],
+  );
+
+  const handleRemoveWgConfig = useCallback(
+    async (id: string) => {
+      const next = await api.removeWgConfig(id);
       setSnapshot(next);
     },
     [api],
@@ -300,6 +325,7 @@ export default function App() {
             onCloseAccount={(id) => void handleCloseAccount(id)}
             onOpenAll={() => void handleOpenAll()}
             onCloseAll={() => void handleCloseAll()}
+            onToggleWg={(id, enabled) => void handleToggleWg(id, enabled)}
             onAdd={() => setModal({ type: 'create' })}
             onEdit={(account) => setModal({ type: 'rename', account })}
             onDelete={(account) => setModal({ type: 'delete', account })}
@@ -388,6 +414,12 @@ export default function App() {
             onOpenAccount={() => {
               if (activeAccount) void handleOpenAccount(activeAccount.id);
             }}
+            onEditAccount={() => {
+              if (activeAccount) setModal({ type: 'rename', account: activeAccount });
+            }}
+            onTurnOffWg={() => {
+              if (activeAccount) void handleToggleWg(activeAccount.id, false);
+            }}
             onReload={() => {
               if (activeAccount) void api.reload(activeAccount.id);
             }}
@@ -412,11 +444,23 @@ export default function App() {
         <AccountModal
           language={snapshot.language}
           mode="rename"
+          accountId={modal.account.id}
           initialName={modal.account.name}
           initialColor={modal.account.color}
           initialProxyUrl={modal.account.proxyUrl ?? ''}
-          onSubmit={(name, color, proxyUrl) =>
-            handleUpdateAccount(modal.account.id, name, color, proxyUrl)
+          initialWgEnabled={Boolean(modal.account.wgEnabled)}
+          wgConfigName={
+            snapshot.accounts.find((a) => a.id === modal.account.id)?.wgConfigName ??
+            modal.account.wgConfigName
+          }
+          wgHasConfig={
+            snapshot.accounts.find((a) => a.id === modal.account.id)?.wgHasConfig ??
+            modal.account.wgHasConfig
+          }
+          onImportWgConfig={() => handleImportWgConfig(modal.account.id)}
+          onRemoveWgConfig={() => handleRemoveWgConfig(modal.account.id)}
+          onSubmit={(name, color, proxyUrl, wgEnabled) =>
+            handleUpdateAccount(modal.account.id, name, color, proxyUrl, wgEnabled)
           }
           onClose={() => setModal(null)}
         />

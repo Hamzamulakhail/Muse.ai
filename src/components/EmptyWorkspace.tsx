@@ -1,4 +1,15 @@
-import { AlertCircle, ExternalLink, Plus, Power, RotateCw, ShieldCheck } from 'lucide-react';
+import {
+  AlertCircle,
+  ExternalLink,
+  Loader2,
+  Plus,
+  Power,
+  RotateCw,
+  Settings,
+  Shield,
+  ShieldAlert,
+  ShieldCheck,
+} from 'lucide-react';
 import { getStrings, getTextDir } from '../lib/i18n';
 import {
   getPartitionName,
@@ -17,6 +28,8 @@ interface EmptyWorkspaceProps {
   isElectron: boolean;
   onAddAccount: () => void;
   onOpenAccount: () => void;
+  onEditAccount: () => void;
+  onTurnOffWg: () => void;
   onReload: () => void;
   onOpenExternal: () => void;
 }
@@ -29,12 +42,15 @@ export function EmptyWorkspace({
   isElectron,
   onAddAccount,
   onOpenAccount,
+  onEditAccount,
+  onTurnOffWg,
   onReload,
   onOpenExternal,
 }: EmptyWorkspaceProps) {
   const t = getStrings(language);
   const dir = getTextDir(language);
   const isOpen = Boolean(viewState?.isOpen);
+  const wgStatus = viewState?.wgStatus;
 
   if (!hasAccounts) {
     return (
@@ -64,6 +80,83 @@ export function EmptyWorkspace({
     );
   }
 
+  // WireGuard connecting state — account stays strictly locked until handshake succeeds
+  if (activeAccount && wgStatus === 'connecting') {
+    return (
+      <div
+        dir={dir}
+        className="flex min-h-0 flex-1 items-center justify-center bg-canvas px-8 py-12"
+      >
+        <div className="flex w-full max-w-[460px] flex-col items-center rounded-xl border border-amber-500/30 bg-surface p-8 text-center">
+          <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-amber-500/12">
+            <Loader2 className="h-6 w-6 animate-spin text-amber-400" />
+          </div>
+          <h2 className="mt-5 text-[18px] font-semibold text-ink-primary">
+            {t.wgConnectingTitle}
+          </h2>
+          <p className="mt-2 text-[13.5px] leading-relaxed text-ink-secondary">
+            {t.wgConnectingBody}
+          </p>
+          {activeAccount.wgConfigName && (
+            <p dir="ltr" className="mt-4 rounded-md bg-canvas px-3 py-1.5 font-mono text-[12px] text-ink-muted">
+              {activeAccount.wgConfigName}
+            </p>
+          )}
+        </div>
+      </div>
+    );
+  }
+
+  // Strict Kill Switch blocked state — account stayed CLOSED so real IP never leaked
+  if (activeAccount && !isOpen && (wgStatus === 'error' || (activeAccount.wgEnabled && viewState?.wgError))) {
+    return (
+      <div
+        dir={dir}
+        className="flex min-h-0 flex-1 items-center justify-center bg-canvas px-8 py-12"
+      >
+        <div className="flex w-full max-w-[500px] flex-col items-center rounded-xl border border-danger/35 bg-surface p-8 text-center">
+          <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-danger-bg/60">
+            <ShieldAlert className="h-6 w-6 text-danger" />
+          </div>
+          <h2 className="mt-5 text-[18px] font-semibold text-ink-primary">{t.wgBlockedTitle}</h2>
+          <p className="mt-2 text-[13.5px] leading-relaxed text-ink-secondary">
+            {t.wgErrorText(viewState?.wgError)}
+          </p>
+          <p className="mt-2 text-[12px] leading-relaxed text-ink-muted">{t.wgBlockedBody}</p>
+
+          <div className="mt-6 flex flex-wrap items-center justify-center gap-2.5">
+            <button
+              type="button"
+              onClick={onOpenAccount}
+              className="inline-flex h-9 items-center gap-2 rounded-lg bg-accent px-4 text-[13px] font-semibold whitespace-nowrap text-white transition-colors duration-150 hover:bg-accent-hover focus-visible:outline-2 focus-visible:outline-accent"
+            >
+              <RotateCw className="h-3.5 w-3.5" />
+              <span>{t.retry}</span>
+            </button>
+            <button
+              type="button"
+              onClick={onEditAccount}
+              className="inline-flex h-9 items-center gap-2 rounded-lg border border-border-strong bg-surface-raised px-4 text-[13px] font-medium whitespace-nowrap text-ink-primary transition-colors duration-150 hover:bg-surface-hover focus-visible:outline-2 focus-visible:outline-accent"
+            >
+              <Settings className="h-3.5 w-3.5" />
+              <span>{t.openSettings}</span>
+            </button>
+            <button
+              type="button"
+              onClick={onTurnOffWg}
+              className="inline-flex h-9 items-center gap-2 rounded-lg border border-border-subtle px-4 text-[12.5px] font-medium whitespace-nowrap text-ink-secondary transition-colors duration-150 hover:border-danger/60 hover:text-danger focus-visible:outline-2 focus-visible:outline-danger"
+            >
+              <Shield className="h-3.5 w-3.5" />
+              <span>{t.wgQuickOn}</span>
+            </button>
+          </div>
+
+          <p className="mt-4 text-[11.5px] text-ink-muted">{t.wgTurnOffHint}</p>
+        </div>
+      </div>
+    );
+  }
+
   // Account is explicitly CLOSED (zero internet / IP access until opened)
   if (activeAccount && !isOpen) {
     return (
@@ -87,7 +180,20 @@ export function EmptyWorkspace({
                 {getPartitionName(activeAccount.id)}
               </dd>
             </div>
-            {activeAccount.proxyUrl && (
+            {activeAccount.wgEnabled && (
+              <div className="flex items-center justify-between gap-4">
+                <dt className="inline-flex items-center gap-1.5 text-emerald-400">
+                  <ShieldCheck className="h-3.5 w-3.5 shrink-0" />
+                  <span>WireGuard</span>
+                </dt>
+                <dd dir="ltr" className="truncate font-mono text-[12px] text-ink-secondary">
+                  {activeAccount.wgHasConfig
+                    ? activeAccount.wgConfigName || 'wireguard.conf'
+                    : t.wgNoConfig}
+                </dd>
+              </div>
+            )}
+            {activeAccount.proxyUrl && !activeAccount.wgEnabled && (
               <div className="flex items-center justify-between gap-4">
                 <dt className="text-ink-muted">{t.previewProxyLabel}</dt>
                 <dd dir="ltr" className="truncate font-mono text-[12px] text-ink-secondary">

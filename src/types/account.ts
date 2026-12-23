@@ -1,8 +1,8 @@
 export const MUSE_HOME_URL = 'https://muse.ai';
 
 export const SIDEBAR_WIDTH = 280;
-export const SIDEBAR_MIN_WIDTH = 200;
-export const SIDEBAR_MAX_WIDTH = 440;
+export const SIDEBAR_MIN_WIDTH = 220;
+export const SIDEBAR_MAX_WIDTH = 460;
 export const TOPBAR_HEIGHT = 48;
 
 export function clampSidebarWidth(value: unknown): number {
@@ -23,6 +23,15 @@ export const ACCOUNT_COLORS = [
 
 export type AccountColor = (typeof ACCOUNT_COLORS)[number];
 export type AppLanguage = 'ps' | 'en';
+export type WireGuardStatus = 'off' | 'connecting' | 'connected' | 'error';
+
+export type WireGuardErrorCode =
+  | 'NO_CONFIG'
+  | 'BINARY_MISSING'
+  | 'INVALID_CONFIG'
+  | 'START_FAILED'
+  | 'TIMEOUT'
+  | 'TUNNEL_DROPPED';
 
 export interface Account {
   id: string;
@@ -30,6 +39,12 @@ export interface Account {
   color: string;
   /** Optional user-supplied proxy URL (http://, https://, socks4://, socks5://). Never stores credentials. */
   proxyUrl?: string;
+  /** Strict per-account WireGuard kill switch: when true, account CANNOT open unless tunnel is verified connected. */
+  wgEnabled?: boolean;
+  /** Display filename of the imported WireGuard .conf file (e.g. us-free.conf). */
+  wgConfigName?: string;
+  /** Whether a validated .conf file is currently stored for this account. */
+  wgHasConfig?: boolean;
   createdAt: string;
   lastUsedAt: string;
 }
@@ -43,6 +58,8 @@ export interface AccountViewState {
   title: string;
   url: string;
   error: string | null;
+  wgStatus?: WireGuardStatus;
+  wgError?: WireGuardErrorCode | string | null;
 }
 
 export type UpdateStatus =
@@ -79,6 +96,7 @@ export interface CreateAccountInput {
   name: string;
   color?: string;
   proxyUrl?: string;
+  wgEnabled?: boolean;
 }
 
 export interface UpdateAccountInput {
@@ -86,11 +104,20 @@ export interface UpdateAccountInput {
   name: string;
   color?: string;
   proxyUrl?: string;
+  wgEnabled?: boolean;
 }
 
 export interface DeleteAccountInput {
   id: string;
   clearData: boolean;
+}
+
+export interface ImportWgConfigResult {
+  ok: boolean;
+  canceled?: boolean;
+  fileName?: string;
+  error?: string;
+  snapshot: AppSnapshot;
 }
 
 export interface MuseManagerAPI {
@@ -103,6 +130,9 @@ export interface MuseManagerAPI {
   closeAccount: (id: string) => Promise<AppSnapshot>;
   openAllAccounts: () => Promise<AppSnapshot>;
   closeAllAccounts: () => Promise<AppSnapshot>;
+  importWgConfig: (accountId: string) => Promise<ImportWgConfigResult>;
+  removeWgConfig: (accountId: string) => Promise<AppSnapshot>;
+  toggleWgEnabled: (accountId: string, enabled: boolean) => Promise<AppSnapshot>;
   setSidebarCollapsed: (collapsed: boolean) => Promise<AppSnapshot>;
   setSidebarWidth: (width: number, persist?: boolean) => Promise<void>;
   setLanguage: (language: AppLanguage) => Promise<AppSnapshot>;

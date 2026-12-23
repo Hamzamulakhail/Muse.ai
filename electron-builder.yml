@@ -15,6 +15,10 @@ files:
 
 asar: true
 
+extraResources:
+  - from: build/bin/wireproxy.exe
+    to: bin/wireproxy.exe
+
 publish:
   - provider: github
     owner: Hamzamulakhail
