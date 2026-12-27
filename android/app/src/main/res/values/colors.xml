@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="obsidian_bg">#06090D</color>
+    <color name="obsidian_bar">#0D121A</color>
+    <color name="electric_lime">#A3E635</color>
+    <color name="shield_emerald">#34D399</color>
+    <color name="sky_cyan">#38BDF8</color>
+</resources>

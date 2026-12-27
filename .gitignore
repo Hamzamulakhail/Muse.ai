@@ -7,3 +7,10 @@ coverage/
 *.log
 .env*
 !.env.example
+android/.gradle/
+android/build/
+android/app/build/
+android/app/src/main/assets/www/
+android/app/src/main/jniLibs/
+release-android/
+
