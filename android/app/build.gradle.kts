@@ -8,13 +8,18 @@ plugins {
 fun readPackageVersion(): String {
     val overrideProp = project.findProperty("appVersion")?.toString()?.trim()
     if (!overrideProp.isNullOrEmpty()) return overrideProp
+    val androidVersionFile = rootProject.file("version.txt")
+    if (androidVersionFile.exists()) {
+        val text = androidVersionFile.readText().trim()
+        if (text.isNotEmpty()) return text
+    }
     val pkgFile = rootProject.file("../package.json")
     if (pkgFile.exists()) {
         val text = pkgFile.readText()
         val match = Regex(""""version"\s*:\s*"([^"]+)"""").find(text)
         if (match != null) return match.groupValues[1]
     }
-    return "1.3.0"
+    return "1.3.1"
 }
 
 fun versionCodeFromSemver(version: String): Int {

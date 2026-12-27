@@ -116,28 +116,61 @@ jobs:
           GOTOOLCHAIN=auto CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -ldflags="-s -w" -o "${GITHUB_WORKSPACE}/android/app/src/main/jniLibs/arm64-v8a/libwireproxy.so" ./cmd/wireproxy
           ls -lh "${GITHUB_WORKSPACE}/android/app/src/main/jniLibs/arm64-v8a/libwireproxy.so"
 
-      - name: Decode optional Android release keystore
+      - name: Cache automatic Android signing key (fallback when no Secret is set)
+        id: auto_keystore_cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.muse-android-signing
+          key: muse-android-auto-signing-v1
+
+      - name: Prepare Android signing keystore
         id: keystore
+        shell: bash
         env:
           KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          SECRET_STORE_PW: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          SECRET_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          SECRET_KEY_PW: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
+          set +x
           if [ -n "$KEYSTORE_B64" ]; then
+            echo "Using repository Secret release keystore."
             echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/release.jks"
             echo "path=$RUNNER_TEMP/release.jks" >> "$GITHUB_OUTPUT"
+            echo "ANDROID_KEYSTORE_PASSWORD=${SECRET_STORE_PW}" >> "$GITHUB_ENV"
+            echo "ANDROID_KEY_ALIAS=${SECRET_KEY_ALIAS}" >> "$GITHUB_ENV"
+            echo "ANDROID_KEY_PASSWORD=${SECRET_KEY_PW}" >> "$GITHUB_ENV"
           else
-            echo "No ANDROID_KEYSTORE_BASE64 secret configured; using debug signing key for test build."
-            echo "path=" >> "$GITHUB_OUTPUT"
+            AUTO_DIR="$HOME/.muse-android-signing"
+            mkdir -p "$AUTO_DIR"
+            if [ ! -f "$AUTO_DIR/muse-auto.jks" ] || [ ! -f "$AUTO_DIR/store.pass" ]; then
+              echo "Generating persistent automatic signing key (cached privately in GitHub Actions)."
+              AUTO_PW=$(openssl rand -hex 18)
+              echo -n "$AUTO_PW" > "$AUTO_DIR/store.pass"
+              keytool -genkeypair -noprompt \
+                -keystore "$AUTO_DIR/muse-auto.jks" \
+                -alias muse \
+                -keyalg RSA -keysize 2048 -validity 10000 \
+                -storepass "$AUTO_PW" -keypass "$AUTO_PW" \
+                -dname "CN=RM Automation, O=Muse Multiple Accounts, C=AF"
+            else
+              echo "Reusing cached persistent signing key so in-app updates install cleanly."
+            fi
+            AUTO_PW=$(cat "$AUTO_DIR/store.pass")
+            echo "::add-mask::${AUTO_PW}"
+            echo "path=$AUTO_DIR/muse-auto.jks" >> "$GITHUB_OUTPUT"
+            echo "ANDROID_KEYSTORE_PASSWORD=${AUTO_PW}" >> "$GITHUB_ENV"
+            echo "ANDROID_KEY_ALIAS=muse" >> "$GITHUB_ENV"
+            echo "ANDROID_KEY_PASSWORD=${AUTO_PW}" >> "$GITHUB_ENV"
           fi
 
       - name: Build release APK
         working-directory: android
         env:
           ANDROID_KEYSTORE_PATH: ${{ steps.keystore.outputs.path }}
-          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
-          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
-          VERSION=$(node -p "require('../package.json').version")
+          VERSION=$(tr -d '[:space:]' < version.txt)
+          echo "Building Android version: ${VERSION}"
           gradle :app:assembleRelease -PappVersion="${VERSION}" --no-daemon
           mkdir -p ../release-android
           cp app/build/outputs/apk/release/app-release.apk "../release-android/MuseMultipleAccounts-v${VERSION}.apk"
@@ -156,14 +189,14 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          VERSION=$(node -p "require('./package.json').version")
-          TAG="v${VERSION}"
+          VERSION=$(tr -d '[:space:]' < android/version.txt)
+          TAG="android-v${VERSION}"
           APK_FILE="release-android/MuseMultipleAccounts-v${VERSION}.apk"
           echo "Publishing ${APK_FILE} to release ${TAG}"
           if gh release view "${TAG}" >/dev/null 2>&1; then
             gh release upload "${TAG}" "${APK_FILE}" --clobber
           else
             gh release create "${TAG}" "${APK_FILE}" \
-              --title "Muse Multiple Accounts ${TAG}" \
-              --notes "Automated release for Muse Multiple Accounts ${TAG} (includes Android APK)."
+              --title "Muse Multiple Accounts Android v${VERSION}" \
+              --notes "Automated Android APK release v${VERSION} (in-app updater ready)."
           fi

@@ -47,7 +47,7 @@ class AppUpdater(
         emit(JSONObject().put("status", "checking"))
         executor.execute {
             try {
-                val url = URL("https://api.github.com/repos/Hamzamulakhail/Muse.ai/releases/latest")
+                val url = URL("https://api.github.com/repos/Hamzamulakhail/Muse.ai/releases?per_page=15")
                 val conn = (url.openConnection() as HttpURLConnection).apply {
                     requestMethod = "GET"
                     connectTimeout = 10_000
@@ -63,17 +63,23 @@ class AppUpdater(
                 val body = conn.inputStream.bufferedReader().use { it.readText() }
                 conn.disconnect()
 
-                val json = JSONObject(body)
-                val tag = json.optString("tag_name", "").trim()
-                val version = tag.removePrefix("v").removePrefix("V")
-                if (version.isEmpty()) {
-                    emit(JSONObject().put("status", "up-to-date"))
-                    return@execute
-                }
+                val releases = org.json.JSONArray(body)
+                var bestVersion: String? = null
+                var bestApkUrl: String? = null
 
-                val assets = json.optJSONArray("assets")
-                var apkUrl: String? = null
-                if (assets != null) {
+                for (rIdx in 0 until releases.length()) {
+                    val json = releases.getJSONObject(rIdx)
+                    if (json.optBoolean("draft", false) || json.optBoolean("prerelease", false)) continue
+                    val tag = json.optString("tag_name", "").trim()
+                    val cleanVersion = tag
+                        .removePrefix("android-v")
+                        .removePrefix("android-")
+                        .removePrefix("v")
+                        .removePrefix("V")
+                    if (cleanVersion.isEmpty()) continue
+
+                    val assets = json.optJSONArray("assets") ?: continue
+                    var apkUrl: String? = null
                     for (i in 0 until assets.length()) {
                         val asset = assets.getJSONObject(i)
                         val name = asset.optString("name", "")
@@ -83,15 +89,21 @@ class AppUpdater(
                             break
                         }
                     }
+                    if (apkUrl == null) continue
+
+                    if (bestVersion == null || isNewerVersion(cleanVersion, bestVersion)) {
+                        bestVersion = cleanVersion
+                        bestApkUrl = apkUrl
+                    }
                 }
 
-                if (isNewerVersion(version, BuildConfig.VERSION_NAME) && apkUrl != null) {
-                    latestVersion = version
-                    latestDownloadUrl = apkUrl
+                if (bestVersion != null && bestApkUrl != null && isNewerVersion(bestVersion, BuildConfig.VERSION_NAME)) {
+                    latestVersion = bestVersion
+                    latestDownloadUrl = bestApkUrl
                     emit(
                         JSONObject()
                             .put("status", "available")
-                            .put("version", version)
+                            .put("version", bestVersion)
                     )
                 } else {
                     emit(JSONObject().put("status", "up-to-date"))
