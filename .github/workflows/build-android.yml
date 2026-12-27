@@ -31,12 +31,16 @@ jobs:
           distribution: 'temurin'
           java-version: '17'
 
-      - name: Setup Android SDK
-        uses: android-actions/setup-android@v3
-
-      - name: Install Android SDK components
+      - name: Setup Android SDK components
+        shell: bash
         run: |
-          yes | sdkmanager "platforms;android-35" "build-tools;35.0.0"
+          SDK_ROOT="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/usr/local/lib/android/sdk}}"
+          echo "ANDROID_HOME=${SDK_ROOT}" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=${SDK_ROOT}" >> "$GITHUB_ENV"
+          SDKMANAGER=$(command -v sdkmanager || ls "${SDK_ROOT}"/cmdline-tools/*/bin/sdkmanager | sort -V | tail -n 1)
+          echo "Using sdkmanager: ${SDKMANAGER}"
+          yes | "${SDKMANAGER}" --licenses >/dev/null || true
+          "${SDKMANAGER}" "platform-tools" "platforms;android-35" "build-tools;35.0.0"
 
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
@@ -64,7 +68,7 @@ jobs:
               from PIL import Image
           except ImportError:
               import subprocess, sys
-              subprocess.check_call([sys.executable, "-m", "pip", "install", "-q", "Pillow"])
+              subprocess.check_call([sys.executable, "-m", "pip", "install", "-q", "--break-system-packages", "Pillow"])
               from PIL import Image
 
           src = Image.open("src/assets/logo.png").convert("RGBA")
