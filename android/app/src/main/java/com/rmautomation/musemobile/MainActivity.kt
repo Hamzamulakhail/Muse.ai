@@ -5,21 +5,32 @@ import android.content.Intent
 import android.graphics.Color
 import android.net.Uri
 import android.os.Bundle
+import android.util.Log
+import android.webkit.ConsoleMessage
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.webkit.WebViewAssetLoader
 import org.json.JSONObject
+import java.io.ByteArrayInputStream
 
 /**
- * Hosts the bundled offline Mobile UI (file:///android_asset/www/index.html).
- * Zero startup internet access: external requests happen only when the user opens an account
- * or explicitly taps Check for Updates.
+ * Hosts the bundled offline Mobile UI using AndroidX WebViewAssetLoader on
+ * https://appassets.androidplatform.net/assets/www/index.html.
+ *
+ * Why WebViewAssetLoader instead of file://:
+ * Chromium WebView strictly blocks Vite's ES module scripts (<script type="module" crossorigin>)
+ * on file:// origins due to CORS, resulting in a blank dark screen. WebViewAssetLoader serves
+ * APK assets locally with a real https:// origin and ZERO internet access at startup.
  */
 class MainActivity : AppCompatActivity() {
 
@@ -56,11 +67,15 @@ class MainActivity : AppCompatActivity() {
         tunnelManager = AppRuntime.getOrCreateTunnelManager(applicationContext, vault)
         updater = AppUpdater(applicationContext) { event -> emitUpdateEvent(event) }
 
+        val assetLoader = WebViewAssetLoader.Builder()
+            .addPathHandler("/assets/", WebViewAssetLoader.AssetsPathHandler(this))
+            .build()
+
         webView = WebView(this).apply {
             setBackgroundColor(Color.parseColor("#06090D"))
             settings.javaScriptEnabled = true
             settings.domStorageEnabled = true
-            settings.allowFileAccess = true
+            settings.allowFileAccess = false
             settings.allowContentAccess = true
             settings.cacheMode = WebSettings.LOAD_NO_CACHE
             settings.mediaPlaybackRequiresUserGesture = true
@@ -71,16 +86,41 @@ class MainActivity : AppCompatActivity() {
                 "MuseAndroid"
             )
             webViewClient = object : WebViewClient() {
+                override fun shouldInterceptRequest(
+                    view: WebView?,
+                    request: WebResourceRequest?
+                ): WebResourceResponse? {
+                    val uri = request?.url ?: return null
+                    if (uri.host == LOCAL_ASSET_HOST) {
+                        return assetLoader.shouldInterceptRequest(uri)
+                    }
+                    // Strictly block any accidental external request from the offline UI shell.
+                    return WebResourceResponse(
+                        "text/plain",
+                        "utf-8",
+                        403,
+                        "Offline Shell",
+                        emptyMap(),
+                        ByteArrayInputStream(ByteArray(0))
+                    )
+                }
+
                 override fun shouldOverrideUrlLoading(
                     view: WebView?,
                     request: WebResourceRequest?
                 ): Boolean {
                     val uri = request?.url ?: return true
-                    // Block accidental external navigation inside the shell UI WebView.
-                    return uri.scheme != "file"
+                    return uri.host != LOCAL_ASSET_HOST
                 }
             }
             webChromeClient = object : WebChromeClient() {
+                override fun onConsoleMessage(consoleMessage: ConsoleMessage?): Boolean {
+                    if (consoleMessage != null && consoleMessage.messageLevel() == ConsoleMessage.MessageLevel.ERROR) {
+                        Log.e("MuseUI", "${consoleMessage.message()} (${consoleMessage.sourceId()}:${consoleMessage.lineNumber()})")
+                    }
+                    return super.onConsoleMessage(consoleMessage)
+                }
+
                 override fun onShowFileChooser(
                     webView: WebView?,
                     filePathCallback: ValueCallback<Array<Uri>>?,
@@ -103,8 +143,26 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
-        setContentView(webView)
-        webView.loadUrl("file:///android_asset/www/index.html")
+        val container = android.widget.FrameLayout(this).apply {
+            setBackgroundColor(Color.parseColor("#06090D"))
+            addView(
+                webView,
+                android.widget.FrameLayout.LayoutParams(
+                    android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+                    android.view.ViewGroup.LayoutParams.MATCH_PARENT
+                )
+            )
+        }
+
+        // Respect Android status bar and navigation bar insets so UI never overlaps system chrome.
+        ViewCompat.setOnApplyWindowInsetsListener(container) { view, insets ->
+            val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
+            view.setPadding(bars.left, bars.top, bars.right, bars.bottom)
+            insets
+        }
+
+        setContentView(container)
+        webView.loadUrl(LOCAL_UI_URL)
 
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
@@ -115,6 +173,11 @@ class MainActivity : AppCompatActivity() {
                 }
             }
         })
+    }
+
+    companion object {
+        private const val LOCAL_ASSET_HOST = "appassets.androidplatform.net"
+        private const val LOCAL_UI_URL = "https://appassets.androidplatform.net/assets/www/index.html"
     }
 
     override fun onResume() {

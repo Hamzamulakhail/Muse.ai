@@ -21,6 +21,8 @@ import android.widget.ProgressBar
 import android.widget.TextView
 import androidx.activity.OnBackPressedCallback
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import androidx.webkit.ProfileStore
 import androidx.webkit.ProxyConfig
 import androidx.webkit.ProxyController
@@ -199,6 +201,11 @@ class AccountWebActivity : AppCompatActivity() {
 
         rootContainer.addView(statusContainer)
         outer.addView(rootContainer)
+        ViewCompat.setOnApplyWindowInsetsListener(outer) { view, insets ->
+            val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
+            view.setPadding(bars.left, bars.top, bars.right, bars.bottom)
+            insets
+        }
         setContentView(outer)
     }
 
