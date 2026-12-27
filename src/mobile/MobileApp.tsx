@@ -21,6 +21,7 @@ import {
   nativeDeleteAccountData,
   nativeDeleteWireGuardConfig,
   nativeOpenAccountWorkspace,
+  nativeSaveSshPassword,
   nativeSaveWireGuardConfig,
   nativeStopAllTunnels,
   type NativeUpdateEvent,
@@ -282,9 +283,17 @@ export default function MobileApp({ onSwitchDesktop }: { onSwitchDesktop?: () =>
   }, [store.accounts, handleCloseAccount, isNative]);
 
   const handleSaveAccount = useCallback(
-    (payload: { name: string; color: string; tunnel: Partial<MobileTunnelConfig> }) => {
+    (payload: {
+      name: string;
+      color: string;
+      tunnel: Partial<MobileTunnelConfig>;
+      passwordDraft?: string;
+    }) => {
       if (sheetState?.mode === 'edit') {
         const targetId = sheetState.account.id;
+        if (isNative && payload.passwordDraft) {
+          nativeSaveSshPassword(targetId, payload.passwordDraft);
+        }
         setStore((prev) => ({
           ...prev,
           accounts: prev.accounts.map((acc) => {
@@ -304,8 +313,12 @@ export default function MobileApp({ onSwitchDesktop }: { onSwitchDesktop?: () =>
       }
 
       const now = new Date().toISOString();
+      const newId = makeId();
+      if (isNative && payload.passwordDraft) {
+        nativeSaveSshPassword(newId, payload.passwordDraft);
+      }
       const created: MobileAccount = {
-        id: makeId(),
+        id: newId,
         name: payload.name,
         color: payload.color || ACCOUNT_COLORS[store.accounts.length % ACCOUNT_COLORS.length],
         tunnel: {
@@ -314,9 +327,14 @@ export default function MobileApp({ onSwitchDesktop }: { onSwitchDesktop?: () =>
           sshHost: payload.tunnel.sshHost ?? '',
           sshPort: payload.tunnel.sshPort ?? '22',
           sshUsername: payload.tunnel.sshUsername ?? '',
+          sshPayload: payload.tunnel.sshPayload ?? '',
+          sshProxyHost: payload.tunnel.sshProxyHost ?? '',
+          sshProxyPort: payload.tunnel.sshProxyPort ?? '8080',
+          sslSubMode: payload.tunnel.sslSubMode ?? 'ssh-ssl',
           sslHost: payload.tunnel.sslHost ?? '',
           sslPort: payload.tunnel.sslPort ?? '443',
           sslSni: payload.tunnel.sslSni ?? '',
+          sslUsername: payload.tunnel.sslUsername ?? '',
         },
         createdAt: now,
         lastUsedAt: now,
@@ -327,7 +345,7 @@ export default function MobileApp({ onSwitchDesktop }: { onSwitchDesktop?: () =>
         activeAccountId: created.id,
       }));
     },
-    [sheetState, store.accounts.length, viewStates, patchViewState],
+    [sheetState, store.accounts.length, viewStates, patchViewState, isNative],
   );
 
   const handleUpdateTunnel = useCallback(

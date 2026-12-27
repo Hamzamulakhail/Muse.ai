@@ -1,22 +1,28 @@
 import type { AppLanguage } from '../types/account';
 
 export type TunnelMode = 'wireguard' | 'ssh' | 'ssl';
+export type SslSubMode = 'ssh-ssl' | 'ssl-proxy';
 export type TunnelRuntimeStatus = 'off' | 'connecting' | 'connected' | 'error';
 
 export interface MobileTunnelConfig {
   mode: TunnelMode;
   enabled: boolean;
-  /** WireGuard .conf metadata */
+  /** WireGuard .conf metadata (actual config lives in Android Keystore vault) */
   wgHasConfig?: boolean;
   wgConfigName?: string;
-  /** SSH tunnel endpoint metadata (passwords are never persisted in browser storage) */
+  /** SSH Direct tunnel settings (password lives ONLY in Android Keystore) */
   sshHost?: string;
   sshPort?: string;
   sshUsername?: string;
-  /** SSL/TLS tunnel endpoint metadata */
+  sshPayload?: string;
+  sshProxyHost?: string;
+  sshProxyPort?: string;
+  /** SSL/TLS tunnel settings (HTTP Injector style: SSH+SSL/SNI or SSL Proxy) */
+  sslSubMode?: SslSubMode;
   sslHost?: string;
   sslPort?: string;
   sslSni?: string;
+  sslUsername?: string;
 }
 
 export interface MobileAccount {
@@ -65,7 +71,7 @@ export function isTunnelReady(tunnel: MobileTunnelConfig): {
 export function getTunnelBadgeLabel(tunnel: MobileTunnelConfig): string {
   if (tunnel.mode === 'wireguard') return 'WG';
   if (tunnel.mode === 'ssh') return 'SSH';
-  return 'SSL';
+  return (tunnel.sslSubMode ?? 'ssh-ssl') === 'ssh-ssl' ? 'SSH+SSL' : 'SSL';
 }
 
 export function getTunnelSummary(tunnel: MobileTunnelConfig): string {
@@ -75,9 +81,13 @@ export function getTunnelSummary(tunnel: MobileTunnelConfig): string {
   if (tunnel.mode === 'ssh') {
     const host = (tunnel.sshHost ?? '').trim();
     const port = (tunnel.sshPort ?? '').trim() || '22';
-    return host ? `${host}:${port}` : '';
+    const user = (tunnel.sshUsername ?? '').trim();
+    if (!host) return '';
+    return user ? `${user}@${host}:${port}` : `${host}:${port}`;
   }
   const host = (tunnel.sslHost ?? '').trim();
   const port = (tunnel.sslPort ?? '').trim() || '443';
-  return host ? `${host}:${port}` : '';
+  const sni = (tunnel.sslSni ?? '').trim();
+  if (!host) return '';
+  return sni ? `${host}:${port} · ${sni}` : `${host}:${port}`;
 }

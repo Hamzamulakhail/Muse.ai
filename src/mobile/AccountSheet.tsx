@@ -1,20 +1,11 @@
 import { AnimatePresence, motion } from 'framer-motion';
-import {
-  Check,
-  FileKey2,
-  Lock,
-  Shield,
-  Terminal,
-  Trash2,
-  Upload,
-  X,
-} from 'lucide-react';
+import { Check, Shield, Trash2, X } from 'lucide-react';
 import { useRef, useState, type FormEvent } from 'react';
 import { ACCOUNT_COLORS, type AppLanguage } from '../types/account';
-import { GlassSwitch, LiquidSegmentedControl } from './MobilePrimitives';
+import { GlassSwitch } from './MobilePrimitives';
 import { getMobileDir, getMobileStrings } from './mobileStrings';
-import type { MobileAccount, MobileTunnelConfig, TunnelMode } from './mobileTypes';
-import { isNativeAndroid, nativeHasSshPassword, nativeSaveSshPassword } from './nativeBridge';
+import type { MobileAccount, MobileTunnelConfig } from './mobileTypes';
+import { TunnelConfigFields } from './TunnelConfigFields';
 
 interface AccountSheetProps {
   open: boolean;
@@ -26,6 +17,7 @@ interface AccountSheetProps {
     name: string;
     color: string;
     tunnel: Partial<MobileTunnelConfig>;
+    passwordDraft?: string;
   }) => void;
   onImportWgFile?: (
     id: string,
@@ -53,19 +45,25 @@ export function AccountSheet({
 
   const [name, setName] = useState(account?.name ?? '');
   const [color, setColor] = useState<string>(account?.color ?? ACCOUNT_COLORS[0]);
-  const [tunnelMode, setTunnelMode] = useState<TunnelMode>(account?.tunnel.mode ?? 'wireguard');
-  const [tunnelEnabled, setTunnelEnabled] = useState(Boolean(account?.tunnel.enabled));
-  const [sshHost, setSshHost] = useState(account?.tunnel.sshHost ?? '');
-  const [sshPort, setSshPort] = useState(account?.tunnel.sshPort ?? '22');
-  const [sshUsername, setSshUsername] = useState(account?.tunnel.sshUsername ?? '');
-  const [sslHost, setSslHost] = useState(account?.tunnel.sslHost ?? '');
-  const [sslPort, setSslPort] = useState(account?.tunnel.sslPort ?? '443');
-  const [sslSni, setSslSni] = useState(account?.tunnel.sslSni ?? '');
-  const [sshPassword, setSshPassword] = useState('');
+  const [tunnelDraft, setTunnelDraft] = useState<MobileTunnelConfig>(
+    account?.tunnel ?? {
+      mode: 'wireguard',
+      enabled: false,
+      sshPort: '22',
+      sslSubMode: 'ssh-ssl',
+      sslPort: '443',
+    },
+  );
+  const [passwordDraft, setPasswordDraft] = useState('');
   const [wgMsg, setWgMsg] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
-  const isNative = isNativeAndroid();
+
+  const mergedTunnel: MobileTunnelConfig = {
+    ...tunnelDraft,
+    wgHasConfig: account?.tunnel.wgHasConfig ?? tunnelDraft.wgHasConfig,
+    wgConfigName: account?.tunnel.wgConfigName ?? tunnelDraft.wgConfigName,
+  };
 
   const handleSubmit = (event: FormEvent) => {
     event.preventDefault();
@@ -78,20 +76,23 @@ export function AccountSheet({
       name: trimmed.slice(0, 60),
       color,
       tunnel: {
-        mode: tunnelMode,
-        enabled: tunnelEnabled,
-        sshHost: sshHost.trim(),
-        sshPort: sshPort.trim() || '22',
-        sshUsername: sshUsername.trim(),
-        sslHost: sslHost.trim(),
-        sslPort: sslPort.trim() || '443',
-        sslSni: sslSni.trim(),
+        mode: mergedTunnel.mode,
+        enabled: mergedTunnel.enabled,
+        sshHost: (mergedTunnel.sshHost ?? '').trim(),
+        sshPort: (mergedTunnel.sshPort ?? '').trim() || '22',
+        sshUsername: (mergedTunnel.sshUsername ?? '').trim(),
+        sshPayload: mergedTunnel.sshPayload ?? '',
+        sshProxyHost: (mergedTunnel.sshProxyHost ?? '').trim(),
+        sshProxyPort: (mergedTunnel.sshProxyPort ?? '').trim() || '8080',
+        sslSubMode: mergedTunnel.sslSubMode ?? 'ssh-ssl',
+        sslHost: (mergedTunnel.sslHost ?? '').trim(),
+        sslPort: (mergedTunnel.sslPort ?? '').trim() || '443',
+        sslSni: (mergedTunnel.sslSni ?? '').trim(),
+        sslUsername: (mergedTunnel.sslUsername ?? '').trim(),
       },
+      passwordDraft: passwordDraft || undefined,
     });
-    if (isNative && mode === 'edit' && account && sshPassword) {
-      nativeSaveSshPassword(account.id, sshPassword);
-      setSshPassword('');
-    }
+    setPasswordDraft('');
     onClose();
   };
 
@@ -103,8 +104,7 @@ export function AccountSheet({
       const content = await file.text();
       const res = onImportWgFile(account.id, file.name, content);
       if (res.ok) {
-        setTunnelMode('wireguard');
-        setTunnelEnabled(true);
+        setTunnelDraft((prev) => ({ ...prev, mode: 'wireguard', enabled: true }));
         setWgMsg(null);
       } else {
         setWgMsg(res.error || t.wgInvalidFile);
@@ -136,7 +136,7 @@ export function AccountSheet({
             animate={{ y: 0 }}
             exit={{ y: '100%' }}
             transition={{ type: 'spring', stiffness: 360, damping: 32 }}
-            className="absolute inset-x-0 bottom-0 z-50 max-h-[88%] overflow-y-auto rounded-t-[30px] border-t border-white/15 bg-[#111620] px-5 pt-3 pb-7 shadow-[0_-20px_50px_rgba(0,0,0,0.75)]"
+            className="absolute inset-x-0 bottom-0 z-50 max-h-[90%] overflow-y-auto rounded-t-[30px] border-t border-white/15 bg-[#111620] px-5 pt-3 pb-7 shadow-[0_-20px_50px_rgba(0,0,0,0.75)]"
           >
             <div className="mx-auto mb-4 h-1.5 w-11 rounded-full bg-white/20" />
 
@@ -227,163 +227,46 @@ export function AccountSheet({
                   </div>
                 </div>
 
-                {/* 3-mode Tunnel Kill Switch section */}
+                {/* 3-mode Tunnel Kill Switch section (HTTP Injector style) */}
                 <div className="rounded-2xl border border-white/10 bg-black/25 p-3.5">
-                  <div className="flex items-center justify-between gap-3">
+                  <div className="mb-1.5 flex items-center justify-between gap-3">
                     <span className="flex items-center gap-2 text-[13px] font-semibold text-white">
                       <Shield
-                        className={`h-4 w-4 ${tunnelEnabled ? 'text-emerald-400' : 'text-white/45'}`}
+                        className={`h-4 w-4 ${mergedTunnel.enabled ? 'text-emerald-400' : 'text-white/45'}`}
                       />
                       <span>{t.tunnelToggleLabel}</span>
                     </span>
                     <GlassSwitch
-                      checked={tunnelEnabled}
-                      onChange={setTunnelEnabled}
+                      checked={mergedTunnel.enabled}
+                      onChange={(enabled) => setTunnelDraft((prev) => ({ ...prev, enabled }))}
                       accent="emerald"
                       ariaLabel={t.tunnelToggleLabel}
                       size="sm"
                     />
                   </div>
-                  <p className="mt-1.5 text-[11px] leading-relaxed text-white/45">
+                  <p className="mb-3 text-[11px] leading-relaxed text-white/45">
                     {t.tunnelToggleHint}
                   </p>
 
-                  <div className="mt-3">
-                    <LiquidSegmentedControl<TunnelMode>
-                      layoutId="sheet-tunnel-mode"
-                      value={tunnelMode}
-                      onChange={setTunnelMode}
-                      options={[
-                        {
-                          value: 'wireguard',
-                          label: t.modeWireGuard,
-                          icon: <Shield className="h-3 w-3 shrink-0" />,
-                        },
-                        {
-                          value: 'ssh',
-                          label: t.modeSsh,
-                          icon: <Terminal className="h-3 w-3 shrink-0" />,
-                        },
-                        {
-                          value: 'ssl',
-                          label: t.modeSsl,
-                          icon: <Lock className="h-3 w-3 shrink-0" />,
-                        },
-                      ]}
-                    />
-                  </div>
-
-                  {tunnelMode === 'wireguard' && mode === 'edit' && account && onImportWgFile && (
-                    <div className="mt-3 flex items-center gap-2">
-                      <div className="flex min-w-0 flex-1 items-center gap-2 rounded-xl border border-white/[0.08] bg-white/[0.04] px-2.5 py-2">
-                        <FileKey2 className="h-3.5 w-3.5 shrink-0 text-white/45" />
-                        <span
-                          dir={account.tunnel.wgHasConfig ? 'ltr' : dir}
-                          className={`truncate text-[11.5px] ${
-                            account.tunnel.wgHasConfig ? 'font-mono text-white/85' : 'text-white/40'
-                          }`}
-                        >
-                          {account.tunnel.wgHasConfig
-                            ? account.tunnel.wgConfigName || 'wireguard.conf'
-                            : t.wgNoFile}
-                        </span>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => fileRef.current?.click()}
-                        className="inline-flex h-9 shrink-0 items-center gap-1 rounded-xl border border-white/15 bg-white/[0.08] px-3 text-[11.5px] font-semibold text-white"
-                      >
-                        <Upload className="h-3.5 w-3.5" />
-                        <span>{account.tunnel.wgHasConfig ? t.wgReplaceConf : t.wgSelectConf}</span>
-                      </button>
-                      {account.tunnel.wgHasConfig && onRemoveWgFile && (
-                        <button
-                          type="button"
-                          onClick={() => onRemoveWgFile(account.id)}
-                          aria-label={t.wgRemoveConf}
-                          className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-white/10 text-white/55 hover:text-rose-300"
-                        >
-                          <Trash2 className="h-3.5 w-3.5" />
-                        </button>
-                      )}
-                    </div>
-                  )}
-
-                  {tunnelMode === 'ssh' && (
-                    <div className="mt-3 flex flex-col gap-2">
-                      <div className="grid grid-cols-[1fr_80px] gap-2">
-                        <input
-                          type="text"
-                          dir="ltr"
-                          value={sshHost}
-                          onChange={(e) => setSshHost(e.target.value)}
-                          placeholder="ssh.example.com"
-                          className="h-9 rounded-xl border border-white/10 bg-black/35 px-3 font-mono text-[12px] text-white placeholder:text-white/30 focus:border-emerald-400/50 focus:outline-none"
-                        />
-                        <input
-                          type="text"
-                          dir="ltr"
-                          inputMode="numeric"
-                          value={sshPort}
-                          onChange={(e) => setSshPort(e.target.value.replace(/\D/g, '').slice(0, 5))}
-                          placeholder="22"
-                          className="h-9 rounded-xl border border-white/10 bg-black/35 px-2 text-center font-mono text-[12px] text-white focus:border-emerald-400/50 focus:outline-none"
-                        />
-                      </div>
-                      <input
-                        type="text"
-                        dir="ltr"
-                        value={sshUsername}
-                        onChange={(e) => setSshUsername(e.target.value)}
-                        placeholder={t.usernameLabel}
-                        className="h-9 rounded-xl border border-white/10 bg-black/35 px-3 font-mono text-[12px] text-white placeholder:text-white/30 focus:border-emerald-400/50 focus:outline-none"
-                      />
-                      {isNative && mode === 'edit' && account && (
-                        <input
-                          type="password"
-                          dir="ltr"
-                          value={sshPassword}
-                          onChange={(e) => setSshPassword(e.target.value)}
-                          placeholder={
-                            nativeHasSshPassword(account.id) ? t.passwordSaved : t.passwordLabel
-                          }
-                          className="h-9 rounded-xl border border-white/10 bg-black/35 px-3 font-mono text-[12px] text-white placeholder:text-white/35 focus:border-emerald-400/50 focus:outline-none"
-                        />
-                      )}
-                    </div>
-                  )}
-
-                  {tunnelMode === 'ssl' && (
-                    <div className="mt-3 flex flex-col gap-2">
-                      <div className="grid grid-cols-[1fr_80px] gap-2">
-                        <input
-                          type="text"
-                          dir="ltr"
-                          value={sslHost}
-                          onChange={(e) => setSslHost(e.target.value)}
-                          placeholder="ssl.example.com"
-                          className="h-9 rounded-xl border border-white/10 bg-black/35 px-3 font-mono text-[12px] text-white placeholder:text-white/30 focus:border-emerald-400/50 focus:outline-none"
-                        />
-                        <input
-                          type="text"
-                          dir="ltr"
-                          inputMode="numeric"
-                          value={sslPort}
-                          onChange={(e) => setSslPort(e.target.value.replace(/\D/g, '').slice(0, 5))}
-                          placeholder="443"
-                          className="h-9 rounded-xl border border-white/10 bg-black/35 px-2 text-center font-mono text-[12px] text-white focus:border-emerald-400/50 focus:outline-none"
-                        />
-                      </div>
-                      <input
-                        type="text"
-                        dir="ltr"
-                        value={sslSni}
-                        onChange={(e) => setSslSni(e.target.value)}
-                        placeholder={t.sniLabel}
-                        className="h-9 rounded-xl border border-white/10 bg-black/35 px-3 font-mono text-[12px] text-white placeholder:text-white/30 focus:border-emerald-400/50 focus:outline-none"
-                      />
-                    </div>
-                  )}
+                  <TunnelConfigFields
+                    layoutPrefix="sheet-tunnel"
+                    accountId={mode === 'edit' ? account?.id : undefined}
+                    language={language}
+                    tunnel={mergedTunnel}
+                    passwordDraft={passwordDraft}
+                    onPasswordDraftChange={setPasswordDraft}
+                    onChange={(patch) => setTunnelDraft((prev) => ({ ...prev, ...patch }))}
+                    onPickWgFile={
+                      mode === 'edit' && account && onImportWgFile
+                        ? () => fileRef.current?.click()
+                        : undefined
+                    }
+                    onRemoveWgFile={
+                      mode === 'edit' && account && onRemoveWgFile
+                        ? () => onRemoveWgFile(account.id)
+                        : undefined
+                    }
+                  />
 
                   {wgMsg && <p className="mt-2 text-[11.5px] text-rose-300">{wgMsg}</p>}
                 </div>

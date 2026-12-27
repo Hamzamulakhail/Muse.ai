@@ -66,9 +66,16 @@ export interface MobileStrings {
   portLabel: string;
   usernameLabel: string;
   passwordLabel: string;
+  passwordPlaceholder: string;
   passwordSaved: string;
   clearPassword: string;
   sniLabel: string;
+  sniPlaceholder: string;
+  sslModeSshSsl: string;
+  sslModeProxy: string;
+  advancedPayload: string;
+  payloadPlaceholder: string;
+  remoteProxyLabel: string;
   sshPasswordNote: string;
   sshKeystoreNote: string;
   saveEndpoint: string;
@@ -186,16 +193,23 @@ const ps: MobileStrings = {
   wgInvalidFile: 'سم WireGuard .conf فایل نه دی.',
   wgSavedOk: 'فایل خوندي شو.',
 
-  hostLabel: 'Host / IP',
+  hostLabel: 'Server Host / IP',
   portLabel: 'Port',
-  usernameLabel: 'Username',
-  passwordLabel: 'SSH پټنوم (Keystore کې خوندي)',
-  passwordSaved: 'پټنوم خوندي دی',
+  usernameLabel: 'Username (کارن نوم)',
+  passwordLabel: 'Password (پټنوم)',
+  passwordPlaceholder: 'پټنوم ولیکئ...',
+  passwordSaved: 'پټنوم خوندي دی ✓',
   clearPassword: 'پټنوم لرې کول',
-  sniLabel: 'SNI / Server Name',
+  sniLabel: 'SNI / Bug Host',
+  sniPlaceholder: 'لکه: cdn.example.com',
+  sslModeSshSsl: 'SSH + SSL',
+  sslModeProxy: 'SSL Proxy',
+  advancedPayload: 'اضافي Payload / Proxy (اختیاري)',
+  payloadPlaceholder: 'GET / HTTP/1.1[crlf]Host: [host_port][crlf]Upgrade: websocket[crlf][crlf]',
+  remoteProxyLabel: 'Remote Proxy (Host:Port)',
   sshPasswordNote:
-    'د خوندیتوب لپاره پټنوم په دې مخکتنه کې نه خوندي کېږي؛ په اصلي Android کې به خوندي Keystore کې ساتل کېږي.',
-  sshKeystoreNote: 'پټنوم د Android Keystore (AES-256) کې کوډ شوی ساتل کېږي.',
+    'پټنوم په براوزر مخکتنه کې نه خوندي کېږي؛ په Android اپلیکیشن کې په خوندي Keystore کې ساتل کېږي.',
+  sshKeystoreNote: 'پټنوم د Android Keystore (AES-256) کې کوډ شوی خوندي کېږي.',
   saveEndpoint: 'خوندي کول',
   endpointSaved: 'تنظیمات خوندي شول.',
   killSwitchError: (code) => {
@@ -328,16 +342,23 @@ const en: MobileStrings = {
   wgInvalidFile: 'Invalid WireGuard .conf file.',
   wgSavedOk: 'Config saved.',
 
-  hostLabel: 'Host / IP',
+  hostLabel: 'Server Host / IP',
   portLabel: 'Port',
   usernameLabel: 'Username',
-  passwordLabel: 'SSH Password (Keystore)',
-  passwordSaved: 'Password saved',
+  passwordLabel: 'Password',
+  passwordPlaceholder: 'Enter password...',
+  passwordSaved: 'Password saved ✓',
   clearPassword: 'Clear password',
-  sniLabel: 'SNI / Server Name',
+  sniLabel: 'SNI / Bug Host',
+  sniPlaceholder: 'e.g. cdn.example.com',
+  sslModeSshSsl: 'SSH + SSL',
+  sslModeProxy: 'SSL Proxy',
+  advancedPayload: 'Custom Payload / Proxy (Optional)',
+  payloadPlaceholder: 'GET / HTTP/1.1[crlf]Host: [host_port][crlf]Upgrade: websocket[crlf][crlf]',
+  remoteProxyLabel: 'Remote Proxy (Host:Port)',
   sshPasswordNote:
     'Passwords are never stored in browser preview; native Android uses encrypted Keystore.',
-  sshKeystoreNote: 'Password is encrypted inside Android Keystore (AES-256).',
+  sshKeystoreNote: 'Encrypted inside Android Keystore (AES-256).',
   saveEndpoint: 'Save',
   endpointSaved: 'Saved.',
   killSwitchError: (code) => {
