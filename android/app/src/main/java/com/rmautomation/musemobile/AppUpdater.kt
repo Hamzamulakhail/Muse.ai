@@ -47,12 +47,14 @@ class AppUpdater(
         emit(JSONObject().put("status", "checking"))
         executor.execute {
             try {
-                val url = URL("https://api.github.com/repos/Hamzamulakhail/Muse.ai/releases?per_page=15")
+                val url = URL("https://api.github.com/repos/Hamzamulakhail/Muse.ai/releases?per_page=30")
                 val conn = (url.openConnection() as HttpURLConnection).apply {
                     requestMethod = "GET"
+                    useCaches = false
                     connectTimeout = 10_000
                     readTimeout = 12_000
                     setRequestProperty("Accept", "application/vnd.github+json")
+                    setRequestProperty("Cache-Control", "no-cache")
                     setRequestProperty("User-Agent", "MuseMultipleAccounts-Android/${BuildConfig.VERSION_NAME}")
                 }
                 val code = conn.responseCode

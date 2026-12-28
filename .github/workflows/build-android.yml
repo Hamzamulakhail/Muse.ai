@@ -1,6 +1,17 @@
 name: Build Android APK
 
 on:
+  push:
+    branches:
+      - main
+      - master
+    paths:
+      - 'android/**'
+      - 'src/mobile/**'
+      - 'src/assets/**'
+      - 'index.html'
+      - 'vite.config.ts'
+      - '.github/workflows/build-android.yml'
   workflow_dispatch:
     inputs:
       publish_release:
@@ -8,6 +19,10 @@ on:
         required: false
         default: true
         type: boolean
+
+concurrency:
+  group: build-android-${{ github.ref }}
+  cancel-in-progress: true
 
 permissions:
   contents: write
@@ -185,7 +200,7 @@ jobs:
           retention-days: 30
 
       - name: Publish APK to GitHub Release for in-app updates
-        if: ${{ inputs.publish_release == true }}
+        if: ${{ github.event_name == 'push' || inputs.publish_release == true }}
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
