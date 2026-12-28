@@ -135,7 +135,7 @@ export default function MobileApp({ onSwitchDesktop }: { onSwitchDesktop?: () =>
     { mode: 'create' } | { mode: 'edit'; account: MobileAccount } | null
   >(null);
   const [updateEvent, setUpdateEvent] = useState<NativeUpdateEvent>({ status: 'idle' });
-  const appVersion = getNativeAppVersion('1.3.1');
+  const appVersion = getNativeAppVersion('1.3.2');
   const isNative = isNativeAndroid();
 
   const dir = getMobileDir(store.language);
@@ -213,9 +213,9 @@ export default function MobileApp({ onSwitchDesktop }: { onSwitchDesktop?: () =>
             status: account.tunnel.enabled ? 'connecting' : 'off',
             errorCode: null,
           });
-          nativeOpenAccountWorkspace(account);
+          nativeOpenAccountWorkspace(account, store.language);
         } else {
-          nativeOpenAccountWorkspace(account);
+          nativeOpenAccountWorkspace(account, store.language);
         }
         return;
       }
@@ -238,7 +238,7 @@ export default function MobileApp({ onSwitchDesktop }: { onSwitchDesktop?: () =>
 
       patchViewState(id, { isOpen: true, status: 'off', errorCode: null });
     },
-    [store.accounts, viewStates, patchViewState, isNative],
+    [store.accounts, store.language, viewStates, patchViewState, isNative],
   );
 
   const handleCloseAccount = useCallback(

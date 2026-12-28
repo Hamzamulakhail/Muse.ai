@@ -141,12 +141,20 @@ export function AccountRowCard({
           onRun();
         }}
         aria-label={`${isOpen ? t.view : t.run}: ${account.name}`}
+        style={
+          !isConnecting && !isOpen
+            ? {
+                backgroundColor: '#A3E635',
+                backgroundImage: 'linear-gradient(135deg, #BEF264 0%, #84CC16 100%)',
+              }
+            : undefined
+        }
         className={`inline-flex h-8 shrink-0 items-center gap-1 rounded-full px-3 text-[11.5px] font-bold tracking-[0.01em] whitespace-nowrap transition-all ${
           isConnecting
             ? 'border border-amber-400/35 bg-amber-500/15 text-amber-200'
             : isOpen
               ? 'border border-sky-400/35 bg-sky-500/18 text-sky-200 hover:bg-sky-500/28'
-              : 'bg-gradient-to-r from-[#BEF264] to-[#84CC16] text-[#071104] shadow-[0_6px_16px_rgba(163,230,53,0.22)] hover:brightness-105'
+              : 'text-[#071104] shadow-[0_6px_16px_rgba(163,230,53,0.28)] hover:brightness-105'
         }`}
       >
         {isConnecting ? (
@@ -154,7 +162,7 @@ export function AccountRowCard({
         ) : (
           <Play className="h-3 w-3 fill-current" />
         )}
-        <span dir="ltr">{isConnecting ? t.connecting : isOpen ? t.view : t.run}</span>
+        <span>{isConnecting ? t.connecting : isOpen ? t.view : t.run}</span>
       </motion.button>
 
       {/* Instant ON/OFF power switch */}

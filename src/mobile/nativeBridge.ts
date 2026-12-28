@@ -32,7 +32,7 @@ interface MuseAndroidInterface {
   hasSshPassword: (accountId: string) => boolean;
   saveSshPassword: (accountId: string, password: string) => void;
   clearSshPassword: (accountId: string) => void;
-  openAccountWorkspace: (accountJson: string) => void;
+  openAccountWorkspace: (accountJson: string, language: string) => void;
   closeAccountWorkspace: (accountId: string) => void;
   stopAllTunnels: () => void;
   deleteAccountData: (accountId: string) => void;
@@ -112,10 +112,10 @@ export function nativeClearSshPassword(accountId: string): void {
   }
 }
 
-export function nativeOpenAccountWorkspace(account: MobileAccount): void {
+export function nativeOpenAccountWorkspace(account: MobileAccount, language: 'ps' | 'en'): void {
   if (!isNativeAndroid()) return;
   try {
-    window.MuseAndroid!.openAccountWorkspace(JSON.stringify(account));
+    window.MuseAndroid!.openAccountWorkspace(JSON.stringify(account), language);
   } catch {
     // Handled via tunnel callback.
   }

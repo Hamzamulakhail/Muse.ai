@@ -163,13 +163,13 @@ export function WorkspaceOverlay({
 
                 <dl className="mt-5 flex w-full flex-col gap-2 border-y border-white/[0.08] py-3.5 text-[11.5px]">
                   <div className="flex items-center justify-between gap-2">
-                    <dt className="text-white/45">URL</dt>
+                    <dt className="text-white/45">{t.labelUrl}</dt>
                     <dd dir="ltr" className="font-mono text-white/85">
                       {MUSE_HOME_URL}
                     </dd>
                   </div>
                   <div className="flex items-center justify-between gap-2">
-                    <dt className="text-white/45">Profile</dt>
+                    <dt className="text-white/45">{t.labelProfile}</dt>
                     <dd dir="ltr" className="max-w-[170px] truncate font-mono text-white/85">
                       {getPartitionName(account.id)}
                     </dd>
@@ -178,7 +178,7 @@ export function WorkspaceOverlay({
                     <div className="flex items-center justify-between gap-2">
                       <dt className="text-emerald-300">{proto}</dt>
                       <dd dir="ltr" className="max-w-[170px] truncate font-mono text-emerald-200">
-                        {endpointSummary || 'Verified'}
+                        {endpointSummary || t.verifiedLabel}
                       </dd>
                     </div>
                   )}

@@ -9,6 +9,7 @@ export interface MobileStrings {
   navAccounts: string;
   navShield: string;
   navSettings: string;
+  navLabel: string;
 
   searchPlaceholder: string;
   filterAll: string;
@@ -65,15 +66,19 @@ export interface MobileStrings {
   hostLabel: string;
   portLabel: string;
   usernameLabel: string;
+  usernamePlaceholder: string;
   passwordLabel: string;
   passwordPlaceholder: string;
   passwordSaved: string;
   clearPassword: string;
+  togglePasswordAria: string;
+  optionalTag: string;
   sniLabel: string;
   sniPlaceholder: string;
   sslModeSshSsl: string;
   sslModeProxy: string;
   advancedPayload: string;
+  payloadLabel: string;
   payloadPlaceholder: string;
   remoteProxyLabel: string;
   sshPasswordNote: string;
@@ -126,6 +131,9 @@ export interface MobileStrings {
   workspaceErrorTitle: string;
   workspacePreviewBadge: string;
   workspacePreviewNote: string;
+  labelUrl: string;
+  labelProfile: string;
+  verifiedLabel: string;
   retry: string;
   settings: string;
   turnOffTunnel: string;
@@ -140,6 +148,7 @@ const ps: MobileStrings = {
   navAccounts: 'حسابونه',
   navShield: 'تونل',
   navSettings: 'تنظیمات',
+  navLabel: 'د موبایل لارښود',
 
   searchPlaceholder: 'د حساب لټون...',
   filterAll: 'ټول',
@@ -157,9 +166,9 @@ const ps: MobileStrings = {
   accountsSection: 'ستاسو حسابونه',
   viewAll: 'ټول',
 
-  run: 'Run',
+  run: 'پیل',
   view: 'خلاص',
-  connecting: '...',
+  connecting: 'وصلېږي...',
   open: 'خلاصول',
   close: 'بندول',
 
@@ -167,10 +176,10 @@ const ps: MobileStrings = {
   actionNewAccount: 'نوی حساب',
   actionOpenAll: 'ټول خلاص',
   actionCloseAll: 'ټول بند',
-  actionTunnels: 'تونل تنظیم',
+  actionTunnels: 'د تونل تنظیم',
 
   emptyTitle: 'لومړنی حساب جوړ کړئ',
-  emptyBody: 'هر اکونټ په خپل جلا سیشن کې آفلاین پاتې کېږي ترڅو یې Run کړئ.',
+  emptyBody: 'هر اکونټ په خپل جلا سیشن کې آفلاین پاتې کېږي ترڅو یې پیل کړئ.',
   emptyCta: 'نوی حساب',
   noResults: 'کوم حساب ونه موندل شو.',
 
@@ -180,46 +189,50 @@ const ps: MobileStrings = {
 
   shieldTitle: 'WireGuard · SSH · SSL',
   shieldHeroOn: (count: number) => `${count} حسابونه خوندي دي`,
-  shieldHeroOff: 'سخت Kill Switch',
+  shieldHeroOff: 'سخت قفل (Kill Switch)',
   shieldHeroSubtitle: 'ترڅو چې تونل وصل نشي، اکونټ هیڅکله نه خلاصېږي.',
   modeWireGuard: 'WireGuard',
   modeSsh: 'SSH',
   modeSsl: 'SSL/TLS',
 
-  wgSelectConf: 'فایل (.conf)',
+  wgSelectConf: 'د فایل انتخاب',
   wgReplaceConf: 'بدلول',
   wgRemoveConf: 'لرې کول',
   wgNoFile: 'فایل نشته',
   wgInvalidFile: 'سم WireGuard .conf فایل نه دی.',
   wgSavedOk: 'فایل خوندي شو.',
 
-  hostLabel: 'Server Host / IP',
-  portLabel: 'Port',
-  usernameLabel: 'Username (کارن نوم)',
-  passwordLabel: 'Password (پټنوم)',
+  hostLabel: 'د سرور پته',
+  portLabel: 'پورټ',
+  usernameLabel: 'کارن نوم',
+  usernamePlaceholder: 'د کارن نوم ولیکئ',
+  passwordLabel: 'پټنوم',
   passwordPlaceholder: 'پټنوم ولیکئ...',
   passwordSaved: 'پټنوم خوندي دی ✓',
   clearPassword: 'پټنوم لرې کول',
-  sniLabel: 'SNI / Bug Host',
+  togglePasswordAria: 'پټنوم ښودل یا پټول',
+  optionalTag: '(اختیاري)',
+  sniLabel: 'د SNI کوربه پته',
   sniPlaceholder: 'لکه: cdn.example.com',
   sslModeSshSsl: 'SSH + SSL',
-  sslModeProxy: 'SSL Proxy',
-  advancedPayload: 'اضافي Payload / Proxy (اختیاري)',
+  sslModeProxy: 'د SSL پراکسي',
+  advancedPayload: 'اضافي پېلوډ / پراکسي (اختیاري)',
+  payloadLabel: 'پېلوډ',
   payloadPlaceholder: 'GET / HTTP/1.1[crlf]Host: [host_port][crlf]Upgrade: websocket[crlf][crlf]',
-  remoteProxyLabel: 'Remote Proxy (Host:Port)',
+  remoteProxyLabel: 'بهرنی پراکسي',
   sshPasswordNote:
-    'پټنوم په براوزر مخکتنه کې نه خوندي کېږي؛ په Android اپلیکیشن کې په خوندي Keystore کې ساتل کېږي.',
-  sshKeystoreNote: 'پټنوم د Android Keystore (AES-256) کې کوډ شوی خوندي کېږي.',
+    'پټنوم په دې مخکتنه کې نه خوندي کېږي؛ په اصلي موبایل اپلیکیشن کې په خوندي ډول کوډ شوی ساتل کېږي.',
+  sshKeystoreNote: 'پټنوم په خوندي کلیدزې (AES-256) کې کوډ شوی ساتل کېږي.',
   saveEndpoint: 'خوندي کول',
   endpointSaved: 'تنظیمات خوندي شول.',
   killSwitchError: (code) => {
     switch (code) {
       case 'NO_CONFIG':
-        return 'د WireGuard فایل (.conf) نشته. فایل ورکړئ یا Kill Switch بند کړئ.';
+        return 'د WireGuard فایل (.conf) نشته. فایل ورکړئ یا سخت قفل بند کړئ.';
       case 'SSH_MISSING_HOST':
-        return 'د SSH سرور Host پته نه ده لیکل شوې.';
+        return 'د SSH سرور پته نه ده لیکل شوې.';
       case 'SSL_MISSING_HOST':
-        return 'د SSL/TLS سرور Host پته نه ده لیکل شوې.';
+        return 'د SSL/TLS سرور پته نه ده لیکل شوې.';
       default:
         return 'تونل وصل نه شو — د خوندیتوب لپاره اکونټ بند پاتې شو.';
     }
@@ -227,7 +240,7 @@ const ps: MobileStrings = {
 
   settingsTitle: 'تنظیمات',
   languageTitle: 'ژبه',
-  updatesTitle: 'د سافټویر نسخه',
+  updatesTitle: 'د اپلیکیشن نسخه',
   updatesBody: 'اتومات انټرنیټ ته نه وصلېږي؛ یوازې ستاسو په کلیک کتل کېږي.',
   checkUpdates: 'اپډیټ وګوره',
   checkingUpdates: 'کتل کېږي...',
@@ -238,14 +251,14 @@ const ps: MobileStrings = {
   installUpdate: 'انسټال کړئ',
   updateReady: (version: string) => `نسخه ${version} د انسټال لپاره تیاره ده.`,
   updatePermissionNeeded: 'مهرباني وکړئ د انسټال اجازه ورکړئ او بیا هڅه وکړئ.',
-  updateError: 'اپډیټ ونه کتل شو. انټرنیټ یا GitHub وګورئ.',
+  updateError: 'اپډیټ ونه کتل شو. انټرنیټ وګورئ.',
   replaySplash: 'د پیل انیمیشن بیا وګورئ',
   replaySplashHint: 'د خلاصېدو ښکلی حرکت بیا وښایئ',
   privacyTitle: 'د خوندیتوب اصول',
   privacyItems: [
-    'هر حساب جلا سیشن او کوکیز لري',
-    'د Run څخه مخکې صفر انټرنیټ لاسرسی',
-    'WireGuard / SSH / SSL سخت Kill Switch',
+    'هر حساب خپل جلا سیشن او کوکیز لري',
+    'د پیل څخه مخکې صفر انټرنیټ لاسرسی',
+    'د WireGuard / SSH / SSL سخت قفل',
     'پټنومونه په ساده بڼه نه خوندي کېږي',
   ],
   switchToDesktopPreview: 'د کمپیوټر مخکتنه',
@@ -257,8 +270,8 @@ const ps: MobileStrings = {
   namePlaceholder: 'لکه: شخصي، کاري، اصلي...',
   nameRequired: 'مهرباني وکړئ نوم ولیکئ.',
   colorLabel: 'رنګ',
-  tunnelToggleLabel: 'سخت Kill Switch',
-  tunnelToggleHint: 'د انتخاب شوي تونل (WG / SSH / SSL) له وصلېدو پرته به اکونټ خلاص نه شي.',
+  tunnelToggleLabel: 'سخت قفل (Kill Switch)',
+  tunnelToggleHint: 'د انتخاب شوي تونل له وصلېدو پرته به اکونټ خلاص نه شي.',
   save: 'خوندي کول',
   add: 'اضافه کول',
   cancel: 'لغوه',
@@ -268,13 +281,16 @@ const ps: MobileStrings = {
   confirmDeleteYes: 'حذف',
 
   workspaceOfflineTitle: 'اکونټ بند دی',
-  workspaceOfflineBody: 'د Run وهلو سره به مستقیم وصل شي.',
+  workspaceOfflineBody: 'د پیل وهلو سره به مستقیم وصل شي.',
   workspaceConnectingTitle: 'تونل وصلېږي...',
   workspaceConnectingBody: 'د اتصال تر تایید پورې اکونټ بند پاتې کېږي.',
   workspaceErrorTitle: 'د خوندیتوب لپاره بند شو',
-  workspacePreviewBadge: 'د موبایل UI مخکتنه',
+  workspacePreviewBadge: 'د موبایل مخکتنه',
   workspacePreviewNote:
-    'په اصلي Android اپلیکیشن کې به دا اکونټ په خپل جلا WebView پروفایل کې مستقیم muse.ai خلاصوي.',
+    'په اصلي موبایل اپلیکیشن کې دا اکونټ په خپل جلا پروفایل کې مستقیم muse.ai خلاصوي.',
+  labelUrl: 'پته',
+  labelProfile: 'پروفایل',
+  verifiedLabel: 'تایید شوی',
   retry: 'بیا هڅه',
   settings: 'تنظیمات',
   turnOffTunnel: 'تونل بندول',
@@ -289,6 +305,7 @@ const en: MobileStrings = {
   navAccounts: 'Accounts',
   navShield: 'Tunnel',
   navSettings: 'Settings',
+  navLabel: 'Mobile navigation',
 
   searchPlaceholder: 'Search accounts...',
   filterAll: 'All',
@@ -308,7 +325,7 @@ const en: MobileStrings = {
 
   run: 'Run',
   view: 'Open',
-  connecting: '...',
+  connecting: 'Connecting...',
   open: 'Open',
   close: 'Close',
 
@@ -345,17 +362,21 @@ const en: MobileStrings = {
   hostLabel: 'Server Host / IP',
   portLabel: 'Port',
   usernameLabel: 'Username',
+  usernamePlaceholder: 'Enter username',
   passwordLabel: 'Password',
   passwordPlaceholder: 'Enter password...',
   passwordSaved: 'Password saved ✓',
   clearPassword: 'Clear password',
+  togglePasswordAria: 'Toggle password visibility',
+  optionalTag: '(optional)',
   sniLabel: 'SNI / Bug Host',
   sniPlaceholder: 'e.g. cdn.example.com',
   sslModeSshSsl: 'SSH + SSL',
   sslModeProxy: 'SSL Proxy',
   advancedPayload: 'Custom Payload / Proxy (Optional)',
+  payloadLabel: 'Payload',
   payloadPlaceholder: 'GET / HTTP/1.1[crlf]Host: [host_port][crlf]Upgrade: websocket[crlf][crlf]',
-  remoteProxyLabel: 'Remote Proxy (Host:Port)',
+  remoteProxyLabel: 'Remote Proxy',
   sshPasswordNote:
     'Passwords are never stored in browser preview; native Android uses encrypted Keystore.',
   sshKeystoreNote: 'Encrypted inside Android Keystore (AES-256).',
@@ -424,6 +445,9 @@ const en: MobileStrings = {
   workspacePreviewBadge: 'Mobile UI Preview',
   workspacePreviewNote:
     'On native Android, this account opens directly inside its own isolated WebView profile.',
+  labelUrl: 'URL',
+  labelProfile: 'Profile',
+  verifiedLabel: 'Verified',
   retry: 'Retry',
   settings: 'Settings',
   turnOffTunnel: 'Disable tunnel',

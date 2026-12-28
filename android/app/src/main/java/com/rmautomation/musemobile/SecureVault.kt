@@ -155,9 +155,61 @@ class SecureVault(context: Context) {
         }
     }
 
+    fun saveLegacySession(accountId: String, jsonPayload: String) {
+        try {
+            writeEncrypted(safeFile("sess", accountId), jsonPayload.toByteArray(Charsets.UTF_8))
+        } catch (_: Exception) {
+            // Ignore write errors.
+        }
+    }
+
+    fun loadLegacySession(accountId: String): String? {
+        return try {
+            readDecrypted(safeFile("sess", accountId))?.toString(Charsets.UTF_8)
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    fun deleteLegacySession(accountId: String) {
+        try {
+            safeFile("sess", accountId).delete()
+        } catch (_: Exception) {
+            // Ignore cleanup errors.
+        }
+    }
+
+    private val metaFile = File(vaultDir, "legacy_active_id.txt")
+
+    fun getLastLegacyAccountId(): String? {
+        return try {
+            if (!metaFile.exists()) return null
+            val v = metaFile.readText(Charsets.UTF_8).trim()
+            if (isSafeAccountId(v)) v else null
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    fun setLastLegacyAccountId(accountId: String?) {
+        try {
+            if (accountId.isNullOrBlank()) {
+                metaFile.delete()
+            } else if (isSafeAccountId(accountId)) {
+                metaFile.writeText(accountId, Charsets.UTF_8)
+            }
+        } catch (_: Exception) {
+            // Ignore.
+        }
+    }
+
     fun deleteAccountSecrets(accountId: String) {
         deleteWireGuardConfig(accountId)
         clearSshPassword(accountId)
+        deleteLegacySession(accountId)
+        if (getLastLegacyAccountId() == accountId) {
+            setLastLegacyAccountId(null)
+        }
     }
 
     companion object {

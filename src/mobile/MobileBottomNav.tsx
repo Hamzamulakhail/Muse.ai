@@ -150,7 +150,7 @@ export function MobileBottomNav({
         className="pointer-events-none absolute inset-x-3.5 bottom-3.5 z-40 flex items-center gap-2.5"
       >
         <nav
-          aria-label="Mobile navigation"
+          aria-label={t.navLabel}
           className="pointer-events-auto relative flex h-[60px] flex-1 items-center justify-around rounded-full border border-white/14 bg-[#11161F]/86 px-1.5 shadow-[0_14px_40px_rgba(0,0,0,0.68),inset_0_1px_0_rgba(255,255,255,0.14)] backdrop-blur-2xl"
         >
           {tabs.map((tab) => {
@@ -200,10 +200,18 @@ export function MobileBottomNav({
           onClick={onToggleQuick}
           aria-label={quickOpen ? t.close : t.quickMenuTitle}
           aria-expanded={quickOpen}
+          style={
+            quickOpen
+              ? { backgroundColor: '#FFFFFF' }
+              : {
+                  backgroundColor: '#A3E635',
+                  backgroundImage: 'linear-gradient(135deg, #BEF264 0%, #84CC16 100%)',
+                }
+          }
           className={`pointer-events-auto relative inline-flex h-[58px] w-[58px] shrink-0 items-center justify-center rounded-full border shadow-[0_14px_34px_rgba(0,0,0,0.65)] backdrop-blur-2xl transition-colors duration-200 ${
             quickOpen
-              ? 'border-white/50 bg-white text-[#070B10]'
-              : 'border-lime-200/45 bg-gradient-to-br from-[#BEF264] to-[#84CC16] text-[#071104] shadow-[0_10px_28px_rgba(163,230,53,0.34),inset_0_1px_1px_rgba(255,255,255,0.5)]'
+              ? 'border-white/50 text-[#070B10]'
+              : 'border-[#D9F99D]/60 text-[#071104] shadow-[0_10px_28px_rgba(163,230,53,0.42),inset_0_1px_1px_rgba(255,255,255,0.5)]'
           }`}
         >
           <motion.span

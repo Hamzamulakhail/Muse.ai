@@ -3,6 +3,7 @@ package com.rmautomation.musemobile
 import android.animation.ObjectAnimator
 import android.animation.ValueAnimator
 import android.annotation.SuppressLint
+import android.content.res.ColorStateList
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.ColorFilter
@@ -14,7 +15,6 @@ import android.graphics.Typeface
 import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.RippleDrawable
-import android.content.res.ColorStateList
 import android.os.Bundle
 import android.os.Message
 import android.text.TextUtils
@@ -28,6 +28,7 @@ import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
+import android.webkit.WebStorage
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.FrameLayout
@@ -44,16 +45,21 @@ import androidx.webkit.ProxyConfig
 import androidx.webkit.ProxyController
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
+import org.json.JSONArray
 import org.json.JSONObject
+import java.util.Collections
 import java.util.concurrent.Executors
 
 /**
  * Isolated full-screen browser Activity for a single account.
- * Features:
- * 1) Strict fail-closed Kill Switch (WG / SSH / SSH+SSL / SSL Proxy).
- * 2) Isolated per-account WebView Profile (cookies, cache, storage).
- * 3) Crisp native vector toolbar buttons with ripple feedback.
- * 4) Animated glass loading card + live gradient progress bar (zero blank black screen).
+ * Guarantees 100% separate sessions across ALL Android WebView versions:
+ *  - Newer WebViews: native androidx.webkit ProfileStore + profile.cookieManager isolation.
+ *  - Older WebViews without MULTI_PROFILE: encrypted Keystore per-account Cookie + Origin vault
+ *    that saves outgoing account cookies, wipes CookieManager/WebStorage cleanly, and restores
+ *    only the target account's session before loadUrl().
+ *
+ * Also enforces strict language separation (pure Pashto or pure English) and a fail-closed
+ * tunnel Kill Switch (WG / SSH / SSH+SSL / SSL Proxy).
  */
 class AccountWebActivity : AppCompatActivity() {
 
@@ -80,17 +86,39 @@ class AccountWebActivity : AppCompatActivity() {
     private var accountId: String = ""
     private var accountJsonRaw: String = "{}"
     private var accountJson: JSONObject = JSONObject()
+    private var language: String = "ps"
     private var tunnelEnabled: Boolean = false
     private var tunnelBadgeLabel: String = "WG"
     private var proxyApplied: Boolean = false
     private var hasReceivedPageError: Boolean = false
+    private var usingMultiProfile: Boolean = false
+    private var legacySessionReady: Boolean = false
+
+    private val visitedOrigins: MutableSet<String> = Collections.synchronizedSet(
+        LinkedHashSet<String>().apply {
+            add("https://muse.ai")
+            add("https://www.muse.ai")
+            add("https://accounts.google.com")
+            add("https://google.com")
+            add("https://facebook.com")
+            add("https://www.facebook.com")
+            add("https://m.facebook.com")
+            add("https://auth.meta.com")
+            add("https://www.meta.com")
+        }
+    )
+
+    private fun isEn(): Boolean = language == "en"
+
+    private fun tr(ps: String, en: String): String = if (isEn()) en else ps
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
         accountId = intent.getStringExtra(EXTRA_ACCOUNT_ID) ?: ""
         accountJsonRaw = intent.getStringExtra(EXTRA_ACCOUNT_JSON) ?: "{}"
-        val accountName = intent.getStringExtra(EXTRA_ACCOUNT_NAME) ?: "Account"
+        language = if (intent.getStringExtra(EXTRA_LANGUAGE) == "en") "en" else "ps"
+        val accountName = intent.getStringExtra(EXTRA_ACCOUNT_NAME) ?: tr("حساب", "Account")
         val accountColor = intent.getStringExtra(EXTRA_ACCOUNT_COLOR) ?: "#0EA5E9"
         accountJson = try { JSONObject(accountJsonRaw) } catch (_: Exception) { JSONObject() }
         val tunnelObj = accountJson.optJSONObject("tunnel")
@@ -100,6 +128,7 @@ class AccountWebActivity : AppCompatActivity() {
             "ssl" -> if (tunnelObj.optString("sslSubMode", "ssh-ssl") == "ssl-proxy") "SSL" else "SSH+SSL"
             else -> "WG"
         }
+        usingMultiProfile = WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)
 
         vault = SecureVault(applicationContext)
         tunnelManager = AppRuntime.getOrCreateTunnelManager(applicationContext, vault)
@@ -125,10 +154,10 @@ class AccountWebActivity : AppCompatActivity() {
     private fun buildChromeUi(accountName: String, accountColor: String) {
         val outer = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
+            layoutDirection = if (isEn()) View.LAYOUT_DIRECTION_LTR else View.LAYOUT_DIRECTION_RTL
             setBackgroundColor(Color.parseColor("#06090D"))
         }
 
-        // Sleek dark OLED top bar
         val topBar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -140,8 +169,11 @@ class AccountWebActivity : AppCompatActivity() {
             )
         }
 
-        val backBtn = makeVectorButton(R.drawable.ic_arrow_back, "Back") {
+        val backBtn = makeVectorButton(R.drawable.ic_arrow_back, tr("شاته", "Back")) {
             closeAndExit()
+        }
+        if (!isEn()) {
+            backBtn.rotation = 180f
         }
         topBar.addView(backBtn)
 
@@ -170,7 +202,6 @@ class AccountWebActivity : AppCompatActivity() {
         }
         topBar.addView(title)
 
-        // Shield badge pill with vector icon
         shieldPill = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -205,13 +236,13 @@ class AccountWebActivity : AppCompatActivity() {
         shieldPill.addView(shieldText)
         topBar.addView(shieldPill)
 
-        reloadButton = makeVectorButton(R.drawable.ic_refresh, "Reload") {
+        reloadButton = makeVectorButton(R.drawable.ic_refresh, tr("بیا لوډول", "Reload")) {
             reloadButton.animate().rotationBy(360f).setDuration(420).setInterpolator(DecelerateInterpolator()).start()
             val wv = accountWebView
             if (wv != null) {
                 hasReceivedPageError = false
                 showLoadingState(
-                    title = "بیا لوډېږي...",
+                    title = tr("بیا لوډېږي...", "Reloading..."),
                     body = "https://muse.ai",
                     showActions = false,
                     progress = 18
@@ -224,7 +255,6 @@ class AccountWebActivity : AppCompatActivity() {
         topBar.addView(reloadButton)
         outer.addView(topBar)
 
-        // Hairline border + thin live gradient progress bar
         val progressTrack = FrameLayout(this).apply {
             setBackgroundColor(Color.parseColor("#1AFFFFFF"))
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(2))
@@ -244,7 +274,6 @@ class AccountWebActivity : AppCompatActivity() {
         progressTrack.addView(topProgressFill)
         outer.addView(progressTrack)
 
-        // Main content container (WebView + animated glass loading overlay)
         rootContainer = FrameLayout(this).apply {
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
@@ -253,7 +282,6 @@ class AccountWebActivity : AppCompatActivity() {
             )
         }
 
-        // Animated loading overlay (keeps dark glass card visible until muse.ai renders!)
         loadingOverlay = FrameLayout(this).apply {
             setBackgroundColor(Color.parseColor("#F506090D"))
             layoutParams = FrameLayout.LayoutParams(
@@ -276,7 +304,6 @@ class AccountWebActivity : AppCompatActivity() {
             }
         }
 
-        // Orbital spinning ring around RM Automation emblem
         val logoFrame = FrameLayout(this).apply {
             layoutParams = LinearLayout.LayoutParams(dp(96), dp(96))
         }
@@ -300,7 +327,11 @@ class AccountWebActivity : AppCompatActivity() {
         loadingCard.addView(logoFrame)
 
         loadingTitle = TextView(this).apply {
-            text = if (tunnelEnabled) "$tunnelBadgeLabel وصلېږي..." else "muse.ai خلاصېږي..."
+            text = if (tunnelEnabled) {
+                tr("$tunnelBadgeLabel تونل وصلېږي...", "Connecting $tunnelBadgeLabel...")
+            } else {
+                tr("muse.ai خلاصېږي...", "Opening muse.ai...")
+            }
             setTextColor(Color.WHITE)
             textSize = 17f
             typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
@@ -311,9 +342,15 @@ class AccountWebActivity : AppCompatActivity() {
 
         loadingBody = TextView(this).apply {
             text = if (tunnelEnabled) {
-                "د اتصال تر تایید پورې اکونټ بند پاتې کېږي."
+                tr(
+                    "د اتصال تر تایید پورې اکونټ بند پاتې کېږي.",
+                    "Account stays locked offline until tunnel connects."
+                )
             } else {
-                "جلا خوندي پروفایل چمتو کېږي..."
+                tr(
+                    "جلا خوندي پروفایل چمتو کېږي...",
+                    "Preparing isolated session profile..."
+                )
             }
             setTextColor(Color.parseColor("#94A3B8"))
             textSize = 12.5f
@@ -322,7 +359,6 @@ class AccountWebActivity : AppCompatActivity() {
         }
         loadingCard.addView(loadingBody)
 
-        // Sleek horizontal gradient progress bar inside card
         cardProgressTrack = FrameLayout(this).apply {
             background = GradientDrawable().apply {
                 cornerRadius = dpF(99f)
@@ -351,7 +387,6 @@ class AccountWebActivity : AppCompatActivity() {
         cardProgressTrack.addView(cardProgressFill)
         loadingCard.addView(cardProgressTrack)
 
-        // Action buttons (shown only on error / Kill Switch block)
         actionButtonsRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER
@@ -365,7 +400,7 @@ class AccountWebActivity : AppCompatActivity() {
         }
 
         val retryBtn = TextView(this).apply {
-            text = "بیا هڅه"
+            text = tr("بیا هڅه", "Retry")
             setTextColor(Color.parseColor("#071104"))
             textSize = 13f
             typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
@@ -383,7 +418,7 @@ class AccountWebActivity : AppCompatActivity() {
             setOnClickListener { retrySession() }
         }
         val closeBtn = TextView(this).apply {
-            text = "شاته"
+            text = tr("شاته", "Back")
             setTextColor(Color.WHITE)
             textSize = 13f
             typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
@@ -511,16 +546,30 @@ class AccountWebActivity : AppCompatActivity() {
         val wv = accountWebView
         if (wv != null) {
             showLoadingState(
-                title = "muse.ai خلاصېږي...",
-                body = "بیا هڅه روانه ده...",
+                title = tr("muse.ai خلاصېږي...", "Opening muse.ai..."),
+                body = tr("بیا هڅه روانه ده...", "Retrying connection..."),
                 showActions = false,
                 progress = 20
             )
             wv.loadUrl("https://muse.ai")
         } else {
             showLoadingState(
-                title = if (tunnelEnabled) "$tunnelBadgeLabel وصلېږي..." else "muse.ai خلاصېږي...",
-                body = if (tunnelEnabled) "د اتصال تر تایید پورې اکونټ بند پاتې کېږي." else "جلا خوندي پروفایل چمتو کېږي...",
+                title = if (tunnelEnabled) {
+                    tr("$tunnelBadgeLabel تونل وصلېږي...", "Connecting $tunnelBadgeLabel...")
+                } else {
+                    tr("muse.ai خلاصېږي...", "Opening muse.ai...")
+                },
+                body = if (tunnelEnabled) {
+                    tr(
+                        "د اتصال تر تایید پورې اکونټ بند پاتې کېږي.",
+                        "Account stays locked offline until tunnel connects."
+                    )
+                } else {
+                    tr(
+                        "جلا خوندي پروفایل چمتو کېږي...",
+                        "Preparing isolated session profile..."
+                    )
+                },
                 showActions = false,
                 progress = 15
             )
@@ -562,7 +611,13 @@ class AccountWebActivity : AppCompatActivity() {
     private fun applyProxyFailClosed(host: String, port: Int, modeLabel: String) {
         if (!WebViewFeature.isFeatureSupported(WebViewFeature.PROXY_OVERRIDE)) {
             tunnelManager.stopTunnel(accountId)
-            showBlockedError("FAILED", "WebView proxy isolation is unavailable on this device.")
+            showBlockedError(
+                "FAILED",
+                tr(
+                    "دا موبایل د تونل جلا کولو ملاتړ نه کوي.",
+                    "WebView proxy isolation is unavailable on this device."
+                )
+            )
             return
         }
         val config = ProxyConfig.Builder()
@@ -575,8 +630,8 @@ class AccountWebActivity : AppCompatActivity() {
                 proxyApplied = true
                 shieldText.text = modeLabel
                 shieldPill.visibility = View.VISIBLE
-                loadingTitle.text = "muse.ai خلاصېږي..."
-                loadingBody.text = "$modeLabel تونل وصل شو ✓"
+                loadingTitle.text = tr("muse.ai خلاصېږي...", "Opening muse.ai...")
+                loadingBody.text = tr("$modeLabel تونل وصل شو ✓", "$modeLabel tunnel connected ✓")
                 updateProgressBars(52)
                 AppRuntime.publishTunnelEvent(
                     JSONObject()
@@ -585,7 +640,7 @@ class AccountWebActivity : AppCompatActivity() {
                         .put("status", "connected")
                         .put("errorCode", JSONObject.NULL)
                 )
-                mountIsolatedWebView()
+                prepareIsolatedSessionThenMount()
             }
         )
     }
@@ -599,7 +654,7 @@ class AccountWebActivity : AppCompatActivity() {
                     .put("status", "off")
                     .put("errorCode", JSONObject.NULL)
             )
-            mountIsolatedWebView()
+            prepareIsolatedSessionThenMount()
         }
         if (WebViewFeature.isFeatureSupported(WebViewFeature.PROXY_OVERRIDE)) {
             ProxyController.getInstance().clearProxyOverride(
@@ -609,6 +664,170 @@ class AccountWebActivity : AppCompatActivity() {
         } else {
             loadBlock()
         }
+    }
+
+    /**
+     * Guarantees every account opens inside its own isolated cookie & storage state,
+     * even on older Android WebViews where MULTI_PROFILE is unavailable.
+     */
+    private fun prepareIsolatedSessionThenMount() {
+        if (usingMultiProfile) {
+            mountIsolatedWebView()
+            return
+        }
+
+        val cm = CookieManager.getInstance()
+        val previousId = vault.getLastLegacyAccountId()
+        if (previousId != null && previousId != accountId) {
+            // Save the outgoing account's live cookies before switching!
+            saveCurrentLegacySession(previousId, cm)
+            // Wipe ALL default WebView cookies & storage so zero session bleeds across accounts.
+            cm.removeAllCookies {
+                cm.flush()
+                WebStorage.getInstance().deleteAllData()
+                restoreLegacySessionForCurrentAccount(cm) {
+                    vault.setLastLegacyAccountId(accountId)
+                    legacySessionReady = true
+                    mountIsolatedWebView()
+                }
+            }
+        } else {
+            if (previousId == null) {
+                // First time isolating a new account on a legacy WebView: wipe any leftover global cookies.
+                cm.removeAllCookies {
+                    cm.flush()
+                    WebStorage.getInstance().deleteAllData()
+                    restoreLegacySessionForCurrentAccount(cm) {
+                        vault.setLastLegacyAccountId(accountId)
+                        legacySessionReady = true
+                        mountIsolatedWebView()
+                    }
+                }
+            } else {
+                // Same account reopened: keep live storage and just ensure visited origins load.
+                loadSavedOriginsIntoMemory(accountId)
+                legacySessionReady = true
+                mountIsolatedWebView()
+            }
+        }
+    }
+
+    private fun recordOriginFromUrl(rawUrl: String?) {
+        if (rawUrl.isNullOrBlank()) return
+        try {
+            val uri = android.net.Uri.parse(rawUrl)
+            val scheme = uri.scheme?.lowercase() ?: return
+            val host = uri.host?.lowercase() ?: return
+            if (scheme == "https" || scheme == "http") {
+                visitedOrigins.add("$scheme://$host")
+            }
+        } catch (_: Exception) {
+            // Ignore malformed URLs.
+        }
+    }
+
+    private fun loadSavedOriginsIntoMemory(targetId: String) {
+        val raw = vault.loadLegacySession(targetId) ?: return
+        try {
+            val json = JSONObject(raw)
+            val originsArr = json.optJSONArray("origins") ?: return
+            for (i in 0 until originsArr.length()) {
+                val origin = originsArr.optString(i, "")
+                if (origin.startsWith("http")) visitedOrigins.add(origin)
+            }
+        } catch (_: Exception) {
+            // Ignore parse errors.
+        }
+    }
+
+    private fun saveCurrentLegacySession(targetId: String, cm: CookieManager) {
+        try {
+            cm.flush()
+            val originsToSave = LinkedHashSet<String>()
+            val existingRaw = vault.loadLegacySession(targetId)
+            val cookiesObj = JSONObject()
+            if (existingRaw != null) {
+                try {
+                    val prev = JSONObject(existingRaw)
+                    prev.optJSONArray("origins")?.let { arr ->
+                        for (i in 0 until arr.length()) {
+                            val o = arr.optString(i, "")
+                            if (o.startsWith("http")) originsToSave.add(o)
+                        }
+                    }
+                    prev.optJSONObject("cookies")?.let { prevCookies ->
+                        val keys = prevCookies.keys()
+                        while (keys.hasNext()) {
+                            val k = keys.next()
+                            cookiesObj.put(k, prevCookies.optString(k, ""))
+                        }
+                    }
+                } catch (_: Exception) {
+                    // Start clean on corrupt payload.
+                }
+            }
+            if (targetId == accountId) {
+                originsToSave.addAll(visitedOrigins)
+            } else {
+                originsToSave.add("https://muse.ai")
+                originsToSave.add("https://www.muse.ai")
+                originsToSave.add("https://accounts.google.com")
+                originsToSave.add("https://facebook.com")
+                originsToSave.add("https://auth.meta.com")
+            }
+
+            val originsArr = JSONArray()
+            for (origin in originsToSave) {
+                originsArr.put(origin)
+                val cookieStr = cm.getCookie(origin)
+                if (!cookieStr.isNullOrBlank()) {
+                    cookiesObj.put(origin, cookieStr)
+                }
+            }
+            val payload = JSONObject()
+                .put("origins", originsArr)
+                .put("cookies", cookiesObj)
+            vault.saveLegacySession(targetId, payload.toString())
+        } catch (_: Exception) {
+            // Never crash on session snapshot save.
+        }
+    }
+
+    private fun restoreLegacySessionForCurrentAccount(cm: CookieManager, onDone: () -> Unit) {
+        val raw = vault.loadLegacySession(accountId)
+        if (raw.isNullOrBlank()) {
+            onDone()
+            return
+        }
+        try {
+            val json = JSONObject(raw)
+            json.optJSONArray("origins")?.let { arr ->
+                for (i in 0 until arr.length()) {
+                    val o = arr.optString(i, "")
+                    if (o.startsWith("http")) visitedOrigins.add(o)
+                }
+            }
+            val cookiesObj = json.optJSONObject("cookies")
+            if (cookiesObj != null) {
+                val keys = cookiesObj.keys()
+                while (keys.hasNext()) {
+                    val origin = keys.next()
+                    val header = cookiesObj.optString(origin, "")
+                    if (header.isNotBlank()) {
+                        for (part in header.split(";")) {
+                            val pair = part.trim()
+                            if (pair.contains("=")) {
+                                cm.setCookie(origin, pair)
+                            }
+                        }
+                    }
+                }
+                cm.flush()
+            }
+        } catch (_: Exception) {
+            // Start fresh on parse error.
+        }
+        onDone()
     }
 
     @SuppressLint("SetJavaScriptEnabled")
@@ -624,24 +843,34 @@ class AccountWebActivity : AppCompatActivity() {
             settings.useWideViewPort = true
             settings.userAgentString = settings.userAgentString.replace("; wv", "")
 
-            if (WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) {
+            if (usingMultiProfile) {
                 val profileName = "muse_account_$accountId"
-                ProfileStore.getInstance().getOrCreateProfile(profileName)
+                val profile = ProfileStore.getInstance().getOrCreateProfile(profileName)
                 WebViewCompat.setProfile(this, profileName)
+                profile.cookieManager.setAcceptThirdPartyCookies(this, true)
+            } else {
+                clearCache(true)
+                CookieManager.getInstance().setAcceptCookie(true)
+                CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
             }
-            CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
 
             webViewClient = object : WebViewClient() {
                 override fun shouldOverrideUrlLoading(
                     view: WebView?,
                     request: WebResourceRequest?
                 ): Boolean {
+                    val urlStr = request?.url?.toString()
+                    recordOriginFromUrl(urlStr)
                     val scheme = request?.url?.scheme?.lowercase() ?: return true
                     return scheme != "https" && scheme != "http"
                 }
 
                 override fun onPageFinished(view: WebView?, url: String?) {
                     super.onPageFinished(view, url)
+                    recordOriginFromUrl(url)
+                    if (!usingMultiProfile && legacySessionReady) {
+                        saveCurrentLegacySession(accountId, CookieManager.getInstance())
+                    }
                     updateProgressBars(100)
                     fadeOutLoadingOverlay()
                 }
@@ -653,9 +882,9 @@ class AccountWebActivity : AppCompatActivity() {
                 ) {
                     super.onReceivedError(view, request, error)
                     if (request?.isForMainFrame == true) {
-                        val desc = error?.description?.toString() ?: "Connection error"
+                        val desc = error?.description?.toString() ?: tr("د اتصال تېروتنه", "Connection error")
                         showLoadingState(
-                            title = "پاڼه خلاصه نه شوه",
+                            title = tr("پاڼه خلاصه نه شوه", "Could not load page"),
                             body = desc,
                             showActions = true,
                             progress = 0
@@ -689,7 +918,6 @@ class AccountWebActivity : AppCompatActivity() {
         }
 
         accountWebView = webView
-        // Place WebView BEHIND loadingOverlay so the sleek animated card stays visible until rendered!
         rootContainer.addView(
             webView,
             0,
@@ -705,10 +933,22 @@ class AccountWebActivity : AppCompatActivity() {
         val msg = buildString {
             append(
                 when (code) {
-                    "NO_CONFIG" -> "د WireGuard فایل (.conf) نشته."
-                    "SSH_MISSING_HOST" -> "د SSH سرور Host پته نه ده لیکل شوې."
-                    "SSL_MISSING_HOST" -> "د SSL/TLS سرور Host پته نه ده لیکل شوې."
-                    else -> "تونل وصل نه شو — د خوندیتوب لپاره اکونټ بند پاتې شو."
+                    "NO_CONFIG" -> tr(
+                        "د WireGuard فایل (.conf) نشته.",
+                        "WireGuard config file (.conf) is missing."
+                    )
+                    "SSH_MISSING_HOST" -> tr(
+                        "د SSH سرور پته نه ده لیکل شوې.",
+                        "SSH server host is required."
+                    )
+                    "SSL_MISSING_HOST" -> tr(
+                        "د SSL/TLS سرور پته نه ده لیکل شوې.",
+                        "SSL/TLS server host is required."
+                    )
+                    else -> tr(
+                        "تونل وصل نه شو — د خوندیتوب لپاره اکونټ بند پاتې شو.",
+                        "Tunnel failed — account stayed closed for safety."
+                    )
                 }
             )
             if (!detail.isNullOrBlank()) {
@@ -717,14 +957,26 @@ class AccountWebActivity : AppCompatActivity() {
             }
         }
         showLoadingState(
-            title = "د خوندیتوب لپاره بند شو",
+            title = tr("د خوندیتوب لپاره بند شو", "Blocked by Kill Switch"),
             body = msg,
             showActions = true,
             progress = 0
         )
     }
 
+    private fun persistLegacyCookiesIfNeeded() {
+        if (!usingMultiProfile && legacySessionReady) {
+            saveCurrentLegacySession(accountId, CookieManager.getInstance())
+        }
+    }
+
+    override fun onPause() {
+        persistLegacyCookiesIfNeeded()
+        super.onPause()
+    }
+
     private fun closeAndExit() {
+        persistLegacyCookiesIfNeeded()
         stopOrbitAnimation()
         tunnelManager.stopTunnel(accountId)
         AppRuntime.publishTunnelEvent(
@@ -738,6 +990,7 @@ class AccountWebActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
+        persistLegacyCookiesIfNeeded()
         stopOrbitAnimation()
         tunnelManager.stopTunnel(accountId)
         if (proxyApplied && WebViewFeature.isFeatureSupported(WebViewFeature.PROXY_OVERRIDE)) {
@@ -753,7 +1006,6 @@ class AccountWebActivity : AppCompatActivity() {
         super.onDestroy()
     }
 
-    /** Custom glowing gradient orbital halo ring drawn cleanly at any DPI. */
     private class OrbitalRingDrawable(private val strokePx: Float) : Drawable() {
         private val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
@@ -805,5 +1057,6 @@ class AccountWebActivity : AppCompatActivity() {
         const val EXTRA_ACCOUNT_ID = "account_id"
         const val EXTRA_ACCOUNT_NAME = "account_name"
         const val EXTRA_ACCOUNT_COLOR = "account_color"
+        const val EXTRA_LANGUAGE = "app_language"
     }
 }

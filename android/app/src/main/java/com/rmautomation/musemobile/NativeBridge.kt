@@ -59,7 +59,7 @@ class NativeBridge(
     }
 
     @JavascriptInterface
-    fun openAccountWorkspace(accountJson: String) {
+    fun openAccountWorkspace(accountJson: String, language: String) {
         val parsed = try {
             JSONObject(accountJson)
         } catch (_: Exception) {
@@ -69,6 +69,7 @@ class NativeBridge(
         if (!SecureVault.isSafeAccountId(accountId)) return
         val accountName = parsed.optString("name", "Account").take(60)
         val accountColor = parsed.optString("color", "#0EA5E9")
+        val lang = if (language == "en") "en" else "ps"
         val tunnelObj = parsed.optJSONObject("tunnel")
         val tunnelEnabled = tunnelObj?.optBoolean("enabled", false) ?: false
 
@@ -89,6 +90,7 @@ class NativeBridge(
                 putExtra(AccountWebActivity.EXTRA_ACCOUNT_ID, accountId)
                 putExtra(AccountWebActivity.EXTRA_ACCOUNT_NAME, accountName)
                 putExtra(AccountWebActivity.EXTRA_ACCOUNT_COLOR, accountColor)
+                putExtra(AccountWebActivity.EXTRA_LANGUAGE, lang)
             }
             activity.startActivity(intent)
         }
@@ -116,12 +118,17 @@ class NativeBridge(
     @JavascriptInterface
     fun deleteAccountData(accountId: String) {
         tunnelManager.stopTunnel(accountId)
+        val wasLastLegacy = vault.getLastLegacyAccountId() == accountId
         vault.deleteAccountSecrets(accountId)
         if (SecureVault.isSafeAccountId(accountId)) {
             activity.runOnUiThread {
                 try {
                     if (WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) {
                         ProfileStore.getInstance().deleteProfile("muse_account_$accountId")
+                    } else if (wasLastLegacy) {
+                        android.webkit.CookieManager.getInstance().removeAllCookies(null)
+                        android.webkit.CookieManager.getInstance().flush()
+                        android.webkit.WebStorage.getInstance().deleteAllData()
                     }
                 } catch (_: Exception) {
                     // Ignore if profile doesn't exist yet.

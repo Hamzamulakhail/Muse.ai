@@ -196,7 +196,7 @@ export function TunnelConfigFields({
               dir="ltr"
               value={tunnel.sshUsername ?? ''}
               onChange={(e) => onChange({ sshUsername: e.target.value })}
-              placeholder="root / user"
+              placeholder={t.usernamePlaceholder}
               className={inputClass}
             />
           </div>
@@ -216,7 +216,7 @@ export function TunnelConfigFields({
                 <button
                   type="button"
                   onClick={() => setShowPass((v) => !v)}
-                  aria-label="Toggle password visibility"
+                  aria-label={t.togglePasswordAria}
                   className="absolute inset-y-0 end-0 flex w-10 items-center justify-center text-white/45 hover:text-white"
                 >
                   {showPass ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
@@ -292,7 +292,7 @@ export function TunnelConfigFields({
                 </div>
               </div>
               <div>
-                <label className={labelClass}>Payload</label>
+                <label className={labelClass}>{t.payloadLabel}</label>
                 <textarea
                   rows={2}
                   dir="ltr"
@@ -373,14 +373,14 @@ export function TunnelConfigFields({
           <div>
             <label className={labelClass}>
               {t.usernameLabel}
-              {sslSubMode === 'ssl-proxy' ? ' (optional)' : ''}
+              {sslSubMode === 'ssl-proxy' ? ` ${t.optionalTag}` : ''}
             </label>
             <input
               type="text"
               dir="ltr"
               value={tunnel.sslUsername ?? ''}
               onChange={(e) => onChange({ sslUsername: e.target.value })}
-              placeholder="root / user"
+              placeholder={t.usernamePlaceholder}
               className={inputClass}
             />
           </div>
@@ -388,7 +388,7 @@ export function TunnelConfigFields({
           <div>
             <label className={labelClass}>
               {t.passwordLabel}
-              {sslSubMode === 'ssl-proxy' ? ' (optional)' : ''}
+              {sslSubMode === 'ssl-proxy' ? ` ${t.optionalTag}` : ''}
             </label>
             <div className="flex items-center gap-2">
               <div className="relative min-w-0 flex-1">
@@ -403,7 +403,7 @@ export function TunnelConfigFields({
                 <button
                   type="button"
                   onClick={() => setShowPass((v) => !v)}
-                  aria-label="Toggle password visibility"
+                  aria-label={t.togglePasswordAria}
                   className="absolute inset-y-0 end-0 flex w-10 items-center justify-center text-white/45 hover:text-white"
                 >
                   {showPass ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
