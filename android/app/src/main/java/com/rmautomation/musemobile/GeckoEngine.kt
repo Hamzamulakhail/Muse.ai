@@ -98,7 +98,7 @@ object GeckoEngine {
                                 proxyPort = port
                                 port.setDelegate(
                                     object : WebExtension.PortDelegate {
-                                        override fun onMessage(message: Any, p: WebExtension.Port) {
+                                        override fun onPortMessage(message: Any, port: WebExtension.Port) {
                                             if (message is JSONObject && message.has("ack")) {
                                                 val id = message.optInt("ack", -1)
                                                 ackCallbacks.remove(id)?.let { cb ->
