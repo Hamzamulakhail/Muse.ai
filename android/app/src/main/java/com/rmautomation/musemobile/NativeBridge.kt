@@ -2,7 +2,6 @@ package com.rmautomation.musemobile
 
 import android.content.Intent
 import android.webkit.JavascriptInterface
-import androidx.webkit.ProfileStore
 import androidx.webkit.WebViewFeature
 import org.json.JSONObject
 import java.util.concurrent.Executors
@@ -190,38 +189,13 @@ class NativeBridge(
     @JavascriptInterface
     fun deleteAccountData(accountId: String) {
         tunnelManager.stopTunnel(accountId)
-        val wasLastLegacy = vault.getLastLegacyAccountId() == accountId
         vault.deleteAccountSecrets(accountId)
         if (SecureVault.isSafeAccountId(accountId)) {
             activity.runOnUiThread {
                 try {
-                    if (WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) {
-                        ProfileStore.getInstance().deleteProfile("muse_account_$accountId")
-                    } else if (wasLastLegacy) {
-                        android.webkit.CookieManager.getInstance().removeAllCookies(null)
-                        android.webkit.CookieManager.getInstance().flush()
-                        // NEVER call WebStorage.deleteAllData() globally — that wipes appassets.androidplatform.net!
-                        val storage = android.webkit.WebStorage.getInstance()
-                        listOf(
-                            "https://muse.ai",
-                            "https://www.muse.ai",
-                            "https://accounts.google.com",
-                            "https://google.com",
-                            "https://facebook.com",
-                            "https://www.facebook.com",
-                            "https://m.facebook.com",
-                            "https://auth.meta.com",
-                            "https://www.meta.com"
-                        ).forEach { origin ->
-                            try {
-                                storage.deleteOrigin(origin)
-                            } catch (_: Exception) {
-                                // Ignore missing origin.
-                            }
-                        }
-                    }
+                    GeckoEngine.clearAccountContext(activity.applicationContext, accountId)
                 } catch (_: Exception) {
-                    // Ignore if profile doesn't exist yet.
+                    // Ignore if context doesn't exist yet.
                 }
             }
         }

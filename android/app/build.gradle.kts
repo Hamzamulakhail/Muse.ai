@@ -123,4 +123,5 @@ dependencies {
     implementation("androidx.activity:activity-ktx:1.9.3")
     implementation("androidx.webkit:webkit:1.12.1")
     implementation("com.github.mwiede:jsch:2.28.10")
+    implementation("org.mozilla.geckoview:geckoview-arm64-v8a:143.0.20251003115653")
 }

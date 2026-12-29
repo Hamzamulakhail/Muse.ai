@@ -23,26 +23,13 @@ import android.graphics.drawable.RippleDrawable
 import android.net.Uri
 import android.os.Bundle
 import android.os.Environment
-import android.os.Message
 import android.text.TextUtils
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import android.view.animation.DecelerateInterpolator
 import android.view.animation.LinearInterpolator
-import android.webkit.CookieManager
-import android.webkit.JsPromptResult
-import android.webkit.JsResult
-import android.webkit.PermissionRequest
 import android.webkit.URLUtil
-import android.webkit.ValueCallback
-import android.webkit.WebChromeClient
-import android.webkit.WebResourceError
-import android.webkit.WebResourceRequest
-import android.webkit.WebSettings
-import android.webkit.WebStorage
-import android.webkit.WebView
-import android.webkit.WebViewClient
 import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.ImageButton
@@ -55,36 +42,35 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
-import androidx.webkit.ProfileStore
-import androidx.webkit.ProxyConfig
-import androidx.webkit.ProxyController
-import androidx.webkit.WebViewCompat
-import androidx.webkit.WebViewFeature
-import org.json.JSONArray
 import org.json.JSONObject
-import java.util.Collections
+import org.mozilla.geckoview.AllowOrDeny
+import org.mozilla.geckoview.GeckoResult
+import org.mozilla.geckoview.GeckoSession
+import org.mozilla.geckoview.GeckoSessionSettings
+import org.mozilla.geckoview.GeckoView
+import org.mozilla.geckoview.WebResponse
 import java.util.concurrent.Executors
 
 /**
- * Isolated full-screen browser Activity for a single account.
- * Designed for full Chrome / Muse desktop parity:
- *  - Real stacked child popup WebViews (onCreateWindow / onCloseWindow) sharing the exact same
- *    isolated account session so OAuth connectors, settings dialogs, and target=_blank links work.
- *  - Locked LTR web viewport so Pashto RTL native chrome never flips or hides muse.ai's sidebar.
- *  - Clean Chrome User-Agent (strips "; wv" and "Version/x.y") plus a 1-tap Desktop/Mobile toggle
- *    (saved per account) so users can use mobile drawer mode or full desktop pinned sidebar mode.
- *  - Full JS dialogs (alert/confirm/prompt), file chooser uploads, fullscreen media, IME insets,
- *    and HTTP(S) + about:blank navigation handling.
- *  - Guarantees 100% separate sessions across ALL Android WebView versions:
- *      * Newer WebViews: native androidx.webkit ProfileStore + profile.cookieManager isolation.
- *      * Older WebViews: AES-256-GCM encrypted Keystore per-account Cookie + Origin vault.
+ * Isolated full-screen account browser powered by Mozilla GeckoView (Firefox 143 engine).
+ * Completely independent of the phone's outdated System WebView / Chrome:
+ *  - Modern CSS/JS support (sidebar drawers, oklch/color-mix, dvh, popups, OAuth connectors).
+ *  - True native Firefox container isolation per account via contextId (cookies, localStorage,
+ *    IndexedDB, and cache are 100% separate on EVERY Android 7+ phone).
+ *  - Fail-closed Kill Switch via built-in privileged proxy WebExtension (WG / SSH / SSH+SSL / SSL).
+ *  - Stacked child popup GeckoViews sharing the exact same contextId.
+ *  - 1-tap Desktop / Mobile view toggle saved per account.
+ *  - Full JS alert/confirm/prompt, dropdown choice, and file upload prompt handling.
+ *  - Strictly separated pure Pashto or pure English native UI.
  */
 class AccountWebActivity : AppCompatActivity() {
 
-    private data class PopupWindowHolder(
+    private data class PopupHolder(
         val container: LinearLayout,
-        val webView: WebView,
-        val titleView: TextView
+        val geckoView: GeckoView,
+        val session: GeckoSession,
+        val titleView: TextView,
+        var canGoBack: Boolean = false
     )
 
     private lateinit var rootContainer: FrameLayout
@@ -103,22 +89,24 @@ class AccountWebActivity : AppCompatActivity() {
     private lateinit var modeToggleButton: ImageButton
 
     private var orbitAnimator: ObjectAnimator? = null
-    private var accountWebView: WebView? = null
-    private val popupStack: MutableList<PopupWindowHolder> = mutableListOf()
+    private var mainGeckoView: GeckoView? = null
+    private var mainSession: GeckoSession? = null
+    private var mainCanGoBack: Boolean = false
+    private var mainCurrentUrl: String = MUSE_URL
+    private val popupStack: MutableList<PopupHolder> = mutableListOf()
 
-    private var customView: View? = null
-    private var customViewCallback: WebChromeClient.CustomViewCallback? = null
-    private var customViewContainer: FrameLayout? = null
-
-    private var pendingFileCallback: ValueCallback<Array<Uri>>? = null
+    private var pendingFileResult: GeckoResult<GeckoSession.PromptDelegate.PromptResponse>? = null
+    private var pendingFilePrompt: GeckoSession.PromptDelegate.FilePrompt? = null
     private val fileChooserLauncher = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult()
     ) { result ->
-        val callback = pendingFileCallback
-        pendingFileCallback = null
-        if (callback == null) return@registerForActivityResult
+        val gr = pendingFileResult
+        val fp = pendingFilePrompt
+        pendingFileResult = null
+        pendingFilePrompt = null
+        if (gr == null || fp == null) return@registerForActivityResult
         if (result.resultCode != RESULT_OK || result.data == null) {
-            callback.onReceiveValue(null)
+            gr.complete(fp.dismiss())
             return@registerForActivityResult
         }
         val data = result.data!!
@@ -131,7 +119,11 @@ class AccountWebActivity : AppCompatActivity() {
         } else {
             data.data?.let { uris.add(it) }
         }
-        callback.onReceiveValue(if (uris.isEmpty()) null else uris.toTypedArray())
+        if (uris.isEmpty()) {
+            gr.complete(fp.dismiss())
+        } else {
+            gr.complete(fp.confirm(this, uris.toTypedArray()))
+        }
     }
 
     private lateinit var vault: SecureVault
@@ -144,27 +136,8 @@ class AccountWebActivity : AppCompatActivity() {
     private var language: String = "ps"
     private var tunnelEnabled: Boolean = false
     private var tunnelBadgeLabel: String = "WG"
-    private var proxyApplied: Boolean = false
     private var hasReceivedPageError: Boolean = false
-    private var usingMultiProfile: Boolean = false
-    private var legacySessionReady: Boolean = false
     private var desktopMode: Boolean = false
-    private var defaultUserAgent: String = ""
-    private var chromiumMajor: Int = 0
-
-    private val visitedOrigins: MutableSet<String> = Collections.synchronizedSet(
-        LinkedHashSet<String>().apply {
-            add("https://muse.ai")
-            add("https://www.muse.ai")
-            add("https://accounts.google.com")
-            add("https://google.com")
-            add("https://facebook.com")
-            add("https://www.facebook.com")
-            add("https://m.facebook.com")
-            add("https://auth.meta.com")
-            add("https://www.meta.com")
-        }
-    )
 
     private fun isEn(): Boolean = language == "en"
 
@@ -178,28 +151,11 @@ class AccountWebActivity : AppCompatActivity() {
         prefs().edit().putBoolean("desktop_$accountId", enabled).apply()
     }
 
-    private fun cleanMobileUserAgent(base: String): String {
-        return base
-            .replace("; wv", "")
-            .replace(Regex("\\s*Version/\\d+(?:\\.\\d+)*"), "")
-            .replace(Regex("\\s{2,}"), " ")
-            .trim()
+    private fun currentUaMode(): Int = if (desktopMode) {
+        GeckoSessionSettings.USER_AGENT_MODE_DESKTOP
+    } else {
+        GeckoSessionSettings.USER_AGENT_MODE_MOBILE
     }
-
-    private fun desktopUserAgent(base: String): String {
-        val chromeMatch = Regex("Chrome/([0-9.]+)").find(base)
-        val chromeVer = chromeMatch?.groupValues?.getOrNull(1) ?: "131.0.0.0"
-        return "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/$chromeVer Safari/537.36"
-    }
-
-    private fun activeUserAgent(): String {
-        val base = defaultUserAgent.ifBlank {
-            try { WebSettings.getDefaultUserAgent(this) } catch (_: Exception) { "" }
-        }
-        return if (desktopMode) desktopUserAgent(base) else cleanMobileUserAgent(base)
-    }
-
-    private fun profileNameForAccount(): String = "muse_account_$accountId"
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -217,9 +173,7 @@ class AccountWebActivity : AppCompatActivity() {
             "ssl" -> if (tunnelObj.optString("sslSubMode", "ssh-ssl") == "ssl-proxy") "SSL" else "SSH+SSL"
             else -> "WG"
         }
-        usingMultiProfile = WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)
         desktopMode = loadDesktopPref()
-        defaultUserAgent = try { WebSettings.getDefaultUserAgent(this) } catch (_: Exception) { "" }
 
         vault = SecureVault(applicationContext)
         tunnelManager = AppRuntime.getOrCreateTunnelManager(applicationContext, vault)
@@ -229,22 +183,18 @@ class AccountWebActivity : AppCompatActivity() {
 
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
-                if (customView != null) {
-                    hideCustomView()
-                    return
-                }
                 val topPopup = popupStack.lastOrNull()
                 if (topPopup != null) {
-                    if (topPopup.webView.canGoBack()) {
-                        topPopup.webView.goBack()
+                    if (topPopup.canGoBack) {
+                        topPopup.session.goBack()
                     } else {
                         closePopup(topPopup)
                     }
                     return
                 }
-                val wv = accountWebView
-                if (wv != null && wv.canGoBack()) {
-                    wv.goBack()
+                val s = mainSession
+                if (s != null && mainCanGoBack) {
+                    s.goBack()
                 } else {
                     closeAndExit()
                 }
@@ -258,8 +208,7 @@ class AccountWebActivity : AppCompatActivity() {
     private fun buildChromeUi(accountName: String, accountColor: String) {
         val outer = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            // Keep outer wrapper LTR so web content / sidebars never flip off-screen in Pashto mode;
-            // native topBar explicitly mirrors itself according to app language.
+            // Keep outer container LTR so web sidebars never flip off-screen; native topBar mirrors cleanly.
             layoutDirection = View.LAYOUT_DIRECTION_LTR
             setBackgroundColor(Color.parseColor("#06090D"))
         }
@@ -362,15 +311,15 @@ class AccountWebActivity : AppCompatActivity() {
 
         reloadButton = makeVectorButton(R.drawable.ic_refresh, tr("بیا لوډول", "Reload")) {
             reloadButton.animate().rotationBy(360f).setDuration(420).setInterpolator(DecelerateInterpolator()).start()
-            val target = popupStack.lastOrNull()?.webView ?: accountWebView
+            val target = popupStack.lastOrNull()?.session ?: mainSession
             if (target != null) {
                 hasReceivedPageError = false
-                if (target === accountWebView) {
+                if (target === mainSession) {
                     showLoadingState(
                         title = tr("بیا لوډېږي...", "Reloading..."),
-                        body = target.url ?: "https://muse.ai",
+                        body = mainCurrentUrl,
                         showActions = false,
-                        progress = 18
+                        progress = 20
                     )
                 }
                 target.reload()
@@ -476,8 +425,8 @@ class AccountWebActivity : AppCompatActivity() {
                 )
             } else {
                 tr(
-                    "جلا خوندي پروفایل چمتو کېږي...",
-                    "Preparing isolated session profile..."
+                    "د جلا Firefox انجن چمتو کېږي...",
+                    "Preparing isolated browser engine..."
                 )
             }
             setTextColor(Color.parseColor("#94A3B8"))
@@ -592,28 +541,26 @@ class AccountWebActivity : AppCompatActivity() {
         } else {
             tr("کمپیوټر حالت", "Desktop view")
         }
-        val msg = if (desktopMode) {
-            tr("کمپیوټر حالت فعال شو", "Desktop view enabled")
-        } else {
-            tr("موبایل حالت فعال شو", "Mobile view enabled")
-        }
-        Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
+        Toast.makeText(
+            this,
+            if (desktopMode) tr("کمپیوټر حالت فعال شو", "Desktop view enabled")
+            else tr("موبایل حالت فعال شو", "Mobile view enabled"),
+            Toast.LENGTH_SHORT
+        ).show()
 
-        val ua = activeUserAgent()
-        accountWebView?.let { wv ->
-            wv.settings.userAgentString = ua
-            wv.settings.useWideViewPort = true
-            wv.settings.loadWithOverviewMode = true
+        val mode = currentUaMode()
+        mainSession?.let { s ->
+            s.settings.userAgentMode = mode
             hasReceivedPageError = false
             showLoadingState(
                 title = if (desktopMode) tr("کمپیوټر بڼه لوډېږي...", "Loading desktop view...") else tr("موبایل بڼه لوډېږي...", "Loading mobile view..."),
-                body = wv.url ?: "https://muse.ai",
+                body = mainCurrentUrl,
                 showActions = false,
                 progress = 20
             )
-            wv.reload()
+            s.reload()
         }
-        popupStack.forEach { it.webView.settings.userAgentString = ua }
+        popupStack.forEach { it.session.settings.userAgentMode = mode }
     }
 
     private fun makeVectorButton(iconRes: Int, description: String, onClick: () -> Unit): ImageButton {
@@ -700,7 +647,7 @@ class AccountWebActivity : AppCompatActivity() {
         stopOrbitAnimation()
         loadingOverlay.animate()
             .alpha(0f)
-            .setDuration(160)
+            .setDuration(180)
             .withEndAction {
                 loadingOverlay.visibility = View.GONE
                 loadingOverlay.alpha = 1f
@@ -710,15 +657,15 @@ class AccountWebActivity : AppCompatActivity() {
 
     private fun retrySession() {
         hasReceivedPageError = false
-        val wv = accountWebView
-        if (wv != null) {
+        val s = mainSession
+        if (s != null) {
             showLoadingState(
                 title = tr("muse.ai خلاصېږي...", "Opening muse.ai..."),
                 body = tr("بیا هڅه روانه ده...", "Retrying connection..."),
                 showActions = false,
                 progress = 20
             )
-            wv.loadUrl(wv.url ?: "https://muse.ai")
+            s.loadUri(mainCurrentUrl.ifBlank { MUSE_URL })
         } else {
             showLoadingState(
                 title = if (tunnelEnabled) {
@@ -733,8 +680,8 @@ class AccountWebActivity : AppCompatActivity() {
                     )
                 } else {
                     tr(
-                        "جلا خوندي پروفایل چمتو کېږي...",
-                        "Preparing isolated session profile..."
+                        "د جلا Firefox انجن چمتو کېږي...",
+                        "Preparing isolated browser engine..."
                     )
                 },
                 showActions = false,
@@ -745,9 +692,32 @@ class AccountWebActivity : AppCompatActivity() {
     }
 
     private fun startProtectedSession() {
+        // Keep GeckoView fail-closed while initializing tunnel & proxy extension.
+        GeckoEngine.applyFailClosedBlock()
         if (!tunnelEnabled) {
             updateProgressBars(25)
-            clearProxyAndLoad()
+            GeckoEngine.applyDirectMode(applicationContext) { ok ->
+                runOnUiThread {
+                    if (!ok) {
+                        showBlockedError(
+                            "FAILED",
+                            tr(
+                                "د انجن شبکه چمتو نه شوه.",
+                                "Could not initialize browser proxy engine."
+                            )
+                        )
+                        return@runOnUiThread
+                    }
+                    AppRuntime.publishTunnelEvent(
+                        JSONObject()
+                            .put("accountId", accountId)
+                            .put("isOpen", true)
+                            .put("status", "off")
+                            .put("errorCode", JSONObject.NULL)
+                    )
+                    mountMainGeckoSession()
+                }
+            }
             return
         }
 
@@ -757,6 +727,7 @@ class AccountWebActivity : AppCompatActivity() {
             runOnUiThread {
                 when (result) {
                     is TunnelManager.StartResult.Failed -> {
+                        GeckoEngine.applyFailClosedBlock()
                         AppRuntime.publishTunnelEvent(
                             JSONObject()
                                 .put("accountId", accountId)
@@ -768,325 +739,310 @@ class AccountWebActivity : AppCompatActivity() {
                     }
                     is TunnelManager.StartResult.Ready -> {
                         updateProgressBars(42)
-                        applyProxyFailClosed(result.proxyHost, result.proxyPort, result.modeLabel)
-                    }
-                }
-            }
-        }
-    }
-
-    private fun applyProxyFailClosed(host: String, port: Int, modeLabel: String) {
-        if (!WebViewFeature.isFeatureSupported(WebViewFeature.PROXY_OVERRIDE)) {
-            tunnelManager.stopTunnel(accountId)
-            showBlockedError(
-                "FAILED",
-                tr(
-                    "دا موبایل د تونل جلا کولو ملاتړ نه کوي.",
-                    "WebView proxy isolation is unavailable on this device."
-                )
-            )
-            return
-        }
-        val config = ProxyConfig.Builder()
-            .addProxyRule("http://$host:$port")
-            .build()
-        ProxyController.getInstance().setProxyOverride(
-            config,
-            { runnable -> runOnUiThread(runnable) },
-            {
-                proxyApplied = true
-                shieldText.text = modeLabel
-                shieldPill.visibility = View.VISIBLE
-                loadingTitle.text = tr("muse.ai خلاصېږي...", "Opening muse.ai...")
-                loadingBody.text = tr("$modeLabel تونل وصل شو ✓", "$modeLabel tunnel connected ✓")
-                updateProgressBars(52)
-                AppRuntime.publishTunnelEvent(
-                    JSONObject()
-                        .put("accountId", accountId)
-                        .put("isOpen", true)
-                        .put("status", "connected")
-                        .put("errorCode", JSONObject.NULL)
-                )
-                prepareIsolatedSessionThenMount()
-            }
-        )
-    }
-
-    private fun clearProxyAndLoad() {
-        val loadBlock = {
-            AppRuntime.publishTunnelEvent(
-                JSONObject()
-                    .put("accountId", accountId)
-                    .put("isOpen", true)
-                    .put("status", "off")
-                    .put("errorCode", JSONObject.NULL)
-            )
-            prepareIsolatedSessionThenMount()
-        }
-        if (WebViewFeature.isFeatureSupported(WebViewFeature.PROXY_OVERRIDE)) {
-            ProxyController.getInstance().clearProxyOverride(
-                { runnable -> runOnUiThread(runnable) },
-                loadBlock
-            )
-        } else {
-            loadBlock()
-        }
-    }
-
-    /**
-     * Guarantees every account opens inside its own isolated cookie & storage state,
-     * even on older Android WebViews where MULTI_PROFILE is unavailable.
-     */
-    private fun wipeExternalOriginsOnly() {
-        val storage = WebStorage.getInstance()
-        val origins = LinkedHashSet<String>(visitedOrigins).apply {
-            add("https://muse.ai")
-            add("https://www.muse.ai")
-            add("https://accounts.google.com")
-            add("https://google.com")
-            add("https://facebook.com")
-            add("https://www.facebook.com")
-            add("https://m.facebook.com")
-            add("https://auth.meta.com")
-            add("https://www.meta.com")
-        }
-        for (origin in origins) {
-            // NEVER touch appassets.androidplatform.net — that belongs to the launcher UI.
-            if (origin.contains("appassets.androidplatform.net")) continue
-            try {
-                storage.deleteOrigin(origin)
-            } catch (_: Exception) {
-                // Ignore missing origins.
-            }
-        }
-    }
-
-    private fun prepareIsolatedSessionThenMount() {
-        if (chromiumMajor == 0) {
-            chromiumMajor = try {
-                val pkg = WebViewCompat.getCurrentWebViewPackage(this)
-                val ver = pkg?.versionName ?: ""
-                Regex("^(\\d+)").find(ver)?.groupValues?.getOrNull(1)?.toIntOrNull()
-                    ?: Regex("Chrome/(\\d+)").find(defaultUserAgent)?.groupValues?.getOrNull(1)?.toIntOrNull()
-                    ?: 0
-            } catch (_: Exception) {
-                0
-            }
-        }
-        if (usingMultiProfile) {
-            mountIsolatedWebView()
-            return
-        }
-
-        val cm = CookieManager.getInstance()
-        val previousId = vault.getLastLegacyAccountId()
-        if (previousId != null && previousId != accountId) {
-            saveCurrentLegacySession(previousId, cm)
-            cm.removeAllCookies {
-                cm.flush()
-                wipeExternalOriginsOnly()
-                restoreLegacySessionForCurrentAccount(cm) {
-                    vault.setLastLegacyAccountId(accountId)
-                    legacySessionReady = true
-                    mountIsolatedWebView()
-                }
-            }
-        } else if (previousId == null) {
-            cm.removeAllCookies {
-                cm.flush()
-                wipeExternalOriginsOnly()
-                restoreLegacySessionForCurrentAccount(cm) {
-                    vault.setLastLegacyAccountId(accountId)
-                    legacySessionReady = true
-                    mountIsolatedWebView()
-                }
-            }
-        } else {
-            loadSavedOriginsIntoMemory(accountId)
-            legacySessionReady = true
-            mountIsolatedWebView()
-        }
-    }
-
-    private fun recordOriginFromUrl(rawUrl: String?) {
-        if (rawUrl.isNullOrBlank()) return
-        try {
-            val uri = Uri.parse(rawUrl)
-            val scheme = uri.scheme?.lowercase() ?: return
-            val host = uri.host?.lowercase() ?: return
-            if (scheme == "https" || scheme == "http") {
-                visitedOrigins.add("$scheme://$host")
-            }
-        } catch (_: Exception) {
-            // Ignore malformed URLs.
-        }
-    }
-
-    private fun loadSavedOriginsIntoMemory(targetId: String) {
-        val raw = vault.loadLegacySession(targetId) ?: return
-        try {
-            val json = JSONObject(raw)
-            val originsArr = json.optJSONArray("origins") ?: return
-            for (i in 0 until originsArr.length()) {
-                val origin = originsArr.optString(i, "")
-                if (origin.startsWith("http")) visitedOrigins.add(origin)
-            }
-        } catch (_: Exception) {
-            // Ignore parse errors.
-        }
-    }
-
-    private fun saveCurrentLegacySession(targetId: String, cm: CookieManager) {
-        try {
-            cm.flush()
-            val originsToSave = LinkedHashSet<String>()
-            val existingRaw = vault.loadLegacySession(targetId)
-            val cookiesObj = JSONObject()
-            if (existingRaw != null) {
-                try {
-                    val prev = JSONObject(existingRaw)
-                    prev.optJSONArray("origins")?.let { arr ->
-                        for (i in 0 until arr.length()) {
-                            val o = arr.optString(i, "")
-                            if (o.startsWith("http")) originsToSave.add(o)
-                        }
-                    }
-                    prev.optJSONObject("cookies")?.let { prevCookies ->
-                        val keys = prevCookies.keys()
-                        while (keys.hasNext()) {
-                            val k = keys.next()
-                            cookiesObj.put(k, prevCookies.optString(k, ""))
-                        }
-                    }
-                } catch (_: Exception) {
-                    // Start clean on corrupt payload.
-                }
-            }
-            if (targetId == accountId) {
-                originsToSave.addAll(visitedOrigins)
-            } else {
-                originsToSave.add("https://muse.ai")
-                originsToSave.add("https://www.muse.ai")
-                originsToSave.add("https://accounts.google.com")
-                originsToSave.add("https://facebook.com")
-                originsToSave.add("https://auth.meta.com")
-            }
-
-            val originsArr = JSONArray()
-            for (origin in originsToSave) {
-                originsArr.put(origin)
-                val cookieStr = cm.getCookie(origin)
-                if (!cookieStr.isNullOrBlank()) {
-                    cookiesObj.put(origin, cookieStr)
-                }
-            }
-            val payload = JSONObject()
-                .put("origins", originsArr)
-                .put("cookies", cookiesObj)
-            vault.saveLegacySession(targetId, payload.toString())
-        } catch (_: Exception) {
-            // Never crash on session snapshot save.
-        }
-    }
-
-    private fun restoreLegacySessionForCurrentAccount(cm: CookieManager, onDone: () -> Unit) {
-        val raw = vault.loadLegacySession(accountId)
-        if (raw.isNullOrBlank()) {
-            onDone()
-            return
-        }
-        try {
-            val json = JSONObject(raw)
-            json.optJSONArray("origins")?.let { arr ->
-                for (i in 0 until arr.length()) {
-                    val o = arr.optString(i, "")
-                    if (o.startsWith("http")) visitedOrigins.add(o)
-                }
-            }
-            val cookiesObj = json.optJSONObject("cookies")
-            if (cookiesObj != null) {
-                val keys = cookiesObj.keys()
-                while (keys.hasNext()) {
-                    val origin = keys.next()
-                    val header = cookiesObj.optString(origin, "")
-                    if (header.isNotBlank()) {
-                        for (part in header.split(";")) {
-                            val pair = part.trim()
-                            if (pair.contains("=")) {
-                                cm.setCookie(origin, pair)
+                        GeckoEngine.applyHttpProxy(
+                            applicationContext,
+                            result.proxyHost,
+                            result.proxyPort
+                        ) { applied ->
+                            runOnUiThread {
+                                if (!applied) {
+                                    tunnelManager.stopTunnel(accountId)
+                                    GeckoEngine.applyFailClosedBlock()
+                                    showBlockedError(
+                                        "FAILED",
+                                        tr(
+                                            "په دې انجن کې تونل فعاله نه شو.",
+                                            "Could not apply tunnel proxy to browser engine."
+                                        )
+                                    )
+                                    return@runOnUiThread
+                                }
+                                shieldText.text = result.modeLabel
+                                shieldPill.visibility = View.VISIBLE
+                                loadingTitle.text = tr("muse.ai خلاصېږي...", "Opening muse.ai...")
+                                loadingBody.text = tr("${result.modeLabel} تونل وصل شو ✓", "${result.modeLabel} tunnel connected ✓")
+                                updateProgressBars(52)
+                                AppRuntime.publishTunnelEvent(
+                                    JSONObject()
+                                        .put("accountId", accountId)
+                                        .put("isOpen", true)
+                                        .put("status", "connected")
+                                        .put("errorCode", JSONObject.NULL)
+                                )
+                                mountMainGeckoSession()
                             }
                         }
                     }
                 }
-                cm.flush()
             }
-        } catch (_: Exception) {
-            // Start fresh on parse error.
-        }
-        onDone()
-    }
-
-    private fun activeCookieManager(): CookieManager {
-        return if (usingMultiProfile) {
-            ProfileStore.getInstance().getOrCreateProfile(profileNameForAccount()).cookieManager
-        } else {
-            CookieManager.getInstance()
         }
     }
 
-    @SuppressLint("SetJavaScriptEnabled")
-    private fun configureIsolatedWebView(webView: WebView, isPopup: Boolean) {
-        webView.layoutDirection = View.LAYOUT_DIRECTION_LTR
-        webView.setBackgroundColor(Color.parseColor("#06090D"))
-        webView.isFocusable = true
-        webView.isFocusableInTouchMode = true
-        webView.isVerticalScrollBarEnabled = false
-        webView.isHorizontalScrollBarEnabled = false
+    private fun createIsolatedSession(): GeckoSession {
+        val settings = GeckoSessionSettings.Builder()
+            .contextId(GeckoEngine.contextIdForAccount(accountId))
+            .userAgentMode(currentUaMode())
+            .useTrackingProtection(false)
+            .build()
+        return GeckoSession(settings)
+    }
 
-        webView.settings.apply {
-            javaScriptEnabled = true
-            domStorageEnabled = true
-            databaseEnabled = true
-            javaScriptCanOpenWindowsAutomatically = true
-            setSupportMultipleWindows(true)
-            loadWithOverviewMode = true
-            useWideViewPort = true
-            setSupportZoom(true)
-            builtInZoomControls = true
-            displayZoomControls = false
-            textZoom = 100
-            cacheMode = WebSettings.LOAD_DEFAULT
-            mediaPlaybackRequiresUserGesture = false
-            allowContentAccess = true
-            allowFileAccess = false
-            mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
-            userAgentString = activeUserAgent()
+    private fun attachDelegates(session: GeckoSession, popupHolder: PopupHolder?) {
+        session.navigationDelegate = object : GeckoSession.NavigationDelegate {
+            override fun onCanGoBack(session: GeckoSession, canGoBack: Boolean) {
+                if (popupHolder != null) {
+                    popupHolder.canGoBack = canGoBack
+                } else {
+                    mainCanGoBack = canGoBack
+                }
+            }
+
+            override fun onLocationChange(
+                session: GeckoSession,
+                url: String?,
+                perms: List<GeckoSession.PermissionDelegate.ContentPermission>,
+                hasUserGesture: Boolean
+            ) {
+                if (!url.isNullOrBlank()) {
+                    if (popupHolder == null) {
+                        mainCurrentUrl = url
+                    } else if (popupHolder.titleView.text.isNullOrBlank()) {
+                        val host = try { Uri.parse(url).host } catch (_: Exception) { null }
+                        if (!host.isNullOrBlank()) popupHolder.titleView.text = host
+                    }
+                }
+            }
+
+            override fun onLoadRequest(
+                session: GeckoSession,
+                request: GeckoSession.NavigationDelegate.LoadRequest
+            ): GeckoResult<AllowOrDeny> {
+                val uri = request.uri
+                if (uri.isNullOrBlank() || uri == "about:blank") {
+                    return GeckoResult.fromValue(AllowOrDeny.ALLOW)
+                }
+                val scheme = try { Uri.parse(uri).scheme?.lowercase() } catch (_: Exception) { null }
+                return if (scheme == "https" || scheme == "http") {
+                    GeckoResult.fromValue(AllowOrDeny.ALLOW)
+                } else {
+                    GeckoResult.fromValue(AllowOrDeny.DENY)
+                }
+            }
+
+            override fun onNewSession(
+                session: GeckoSession,
+                uri: String
+            ): GeckoResult<GeckoSession> {
+                val popup = openPopupSession()
+                return GeckoResult.fromValue(popup.session)
+            }
         }
 
-        if (usingMultiProfile) {
-            val profileName = profileNameForAccount()
-            val profile = ProfileStore.getInstance().getOrCreateProfile(profileName)
-            WebViewCompat.setProfile(webView, profileName)
-            profile.cookieManager.setAcceptCookie(true)
-            profile.cookieManager.setAcceptThirdPartyCookies(webView, true)
-        } else {
-            val cm = CookieManager.getInstance()
-            cm.setAcceptCookie(true)
-            cm.setAcceptThirdPartyCookies(webView, true)
+        session.progressDelegate = object : GeckoSession.ProgressDelegate {
+            override fun onPageStart(session: GeckoSession, url: String) {
+                if (popupHolder == null) {
+                    mainCurrentUrl = url
+                    hasReceivedPageError = false
+                    updateProgressBars(if (tunnelEnabled) 55 else 25)
+                }
+            }
+
+            override fun onProgressChange(session: GeckoSession, progress: Int) {
+                if (popupHolder == null) {
+                    val mapped = if (tunnelEnabled) 45 + ((progress * 55) / 100) else progress
+                    updateProgressBars(mapped)
+                    if (progress >= 60) {
+                        fadeOutLoadingOverlay()
+                    }
+                }
+            }
+
+            override fun onPageStop(session: GeckoSession, success: Boolean) {
+                if (popupHolder == null) {
+                    if (success) {
+                        updateProgressBars(100)
+                        fadeOutLoadingOverlay()
+                    } else if (!hasReceivedPageError) {
+                        showLoadingState(
+                            title = tr("پاڼه خلاصه نه شوه", "Could not load page"),
+                            body = tr(
+                                "انټرنیټ یا تونل مو وګورئ او بیا هڅه وکړئ.",
+                                "Check your connection or tunnel and try again."
+                            ),
+                            showActions = true,
+                            progress = 0
+                        )
+                    }
+                }
+            }
         }
 
-        webView.setDownloadListener { url, userAgent, contentDisposition, mimetype, _ ->
-            handleDownload(url, userAgent, contentDisposition, mimetype)
+        session.contentDelegate = object : GeckoSession.ContentDelegate {
+            override fun onTitleChange(session: GeckoSession, title: String?) {
+                if (popupHolder != null && !title.isNullOrBlank()) {
+                    popupHolder.titleView.text = title
+                }
+            }
+
+            override fun onCloseRequest(session: GeckoSession) {
+                val holder = popupStack.firstOrNull { it.session === session }
+                if (holder != null) {
+                    closePopup(holder)
+                }
+            }
+
+            override fun onExternalResponse(session: GeckoSession, response: WebResponse) {
+                handleExternalDownload(response)
+            }
+        }
+
+        session.promptDelegate = object : GeckoSession.PromptDelegate {
+            override fun onAlertPrompt(
+                session: GeckoSession,
+                prompt: GeckoSession.PromptDelegate.AlertPrompt
+            ): GeckoResult<GeckoSession.PromptDelegate.PromptResponse> {
+                val result = GeckoResult<GeckoSession.PromptDelegate.PromptResponse>()
+                if (isFinishing || isDestroyed) {
+                    result.complete(prompt.dismiss())
+                    return result
+                }
+                try {
+                    AlertDialog.Builder(this@AccountWebActivity)
+                        .setTitle(prompt.title?.ifBlank { "muse.ai" } ?: "muse.ai")
+                        .setMessage(prompt.message ?: "")
+                        .setPositiveButton(tr("سمه ده", "OK")) { _, _ -> result.complete(prompt.dismiss()) }
+                        .setOnCancelListener { result.complete(prompt.dismiss()) }
+                        .show()
+                } catch (_: Exception) {
+                    result.complete(prompt.dismiss())
+                }
+                return result
+            }
+
+            override fun onButtonPrompt(
+                session: GeckoSession,
+                prompt: GeckoSession.PromptDelegate.ButtonPrompt
+            ): GeckoResult<GeckoSession.PromptDelegate.PromptResponse> {
+                val result = GeckoResult<GeckoSession.PromptDelegate.PromptResponse>()
+                if (isFinishing || isDestroyed) {
+                    result.complete(prompt.dismiss())
+                    return result
+                }
+                try {
+                    AlertDialog.Builder(this@AccountWebActivity)
+                        .setTitle(prompt.title?.ifBlank { "muse.ai" } ?: "muse.ai")
+                        .setMessage(prompt.message ?: "")
+                        .setPositiveButton(tr("هو", "OK")) { _, _ ->
+                            result.complete(prompt.confirm(GeckoSession.PromptDelegate.ButtonPrompt.Type.POSITIVE))
+                        }
+                        .setNegativeButton(tr("لغوه", "Cancel")) { _, _ ->
+                            result.complete(prompt.confirm(GeckoSession.PromptDelegate.ButtonPrompt.Type.NEGATIVE))
+                        }
+                        .setOnCancelListener { result.complete(prompt.dismiss()) }
+                        .show()
+                } catch (_: Exception) {
+                    result.complete(prompt.dismiss())
+                }
+                return result
+            }
+
+            override fun onTextPrompt(
+                session: GeckoSession,
+                prompt: GeckoSession.PromptDelegate.TextPrompt
+            ): GeckoResult<GeckoSession.PromptDelegate.PromptResponse> {
+                val result = GeckoResult<GeckoSession.PromptDelegate.PromptResponse>()
+                if (isFinishing || isDestroyed) {
+                    result.complete(prompt.dismiss())
+                    return result
+                }
+                try {
+                    val input = EditText(this@AccountWebActivity).apply {
+                        setText(prompt.defaultValue ?: "")
+                    }
+                    AlertDialog.Builder(this@AccountWebActivity)
+                        .setTitle(prompt.title?.ifBlank { "muse.ai" } ?: "muse.ai")
+                        .setMessage(prompt.message ?: "")
+                        .setView(input)
+                        .setPositiveButton(tr("سمه ده", "OK")) { _, _ ->
+                            result.complete(prompt.confirm(input.text?.toString() ?: ""))
+                        }
+                        .setNegativeButton(tr("لغوه", "Cancel")) { _, _ ->
+                            result.complete(prompt.dismiss())
+                        }
+                        .setOnCancelListener { result.complete(prompt.dismiss()) }
+                        .show()
+                } catch (_: Exception) {
+                    result.complete(prompt.dismiss())
+                }
+                return result
+            }
+
+            override fun onChoicePrompt(
+                session: GeckoSession,
+                prompt: GeckoSession.PromptDelegate.ChoicePrompt
+            ): GeckoResult<GeckoSession.PromptDelegate.PromptResponse> {
+                val result = GeckoResult<GeckoSession.PromptDelegate.PromptResponse>()
+                if (isFinishing || isDestroyed) {
+                    result.complete(prompt.dismiss())
+                    return result
+                }
+                val choices = prompt.choices
+                val labels = choices.map { it.label ?: "" }.toTypedArray()
+                try {
+                    AlertDialog.Builder(this@AccountWebActivity)
+                        .setTitle(prompt.title?.ifBlank { "muse.ai" } ?: "muse.ai")
+                        .setItems(labels) { _, which ->
+                            result.complete(prompt.confirm(choices[which]))
+                        }
+                        .setNegativeButton(tr("لغوه", "Cancel")) { _, _ ->
+                            result.complete(prompt.dismiss())
+                        }
+                        .setOnCancelListener { result.complete(prompt.dismiss()) }
+                        .show()
+                } catch (_: Exception) {
+                    result.complete(prompt.dismiss())
+                }
+                return result
+            }
+
+            override fun onFilePrompt(
+                session: GeckoSession,
+                prompt: GeckoSession.PromptDelegate.FilePrompt
+            ): GeckoResult<GeckoSession.PromptDelegate.PromptResponse> {
+                val result = GeckoResult<GeckoSession.PromptDelegate.PromptResponse>()
+                pendingFileResult?.let { prev ->
+                    pendingFilePrompt?.let { pf -> prev.complete(pf.dismiss()) }
+                }
+                pendingFileResult = result
+                pendingFilePrompt = prompt
+                return try {
+                    val mime = prompt.mimeTypes?.firstOrNull()?.takeIf { it.isNotBlank() } ?: "*/*"
+                    val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                        addCategory(Intent.CATEGORY_OPENABLE)
+                        type = mime
+                        if (prompt.type == GeckoSession.PromptDelegate.FilePrompt.Type.MULTIPLE) {
+                            putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
+                        }
+                    }
+                    fileChooserLauncher.launch(intent)
+                    result
+                } catch (_: ActivityNotFoundException) {
+                    pendingFileResult = null
+                    pendingFilePrompt = null
+                    result.complete(prompt.dismiss())
+                    result
+                } catch (_: Exception) {
+                    pendingFileResult = null
+                    pendingFilePrompt = null
+                    result.complete(prompt.dismiss())
+                    result
+                }
+            }
         }
     }
 
-    private fun handleDownload(
-        url: String?,
-        userAgent: String?,
-        contentDisposition: String?,
-        mimetype: String?
-    ) {
-        if (url.isNullOrBlank()) return
+    private fun handleExternalDownload(response: WebResponse) {
+        val url = response.uri
         if (!url.startsWith("https://") && !url.startsWith("http://")) return
         if (tunnelEnabled) {
             Toast.makeText(
@@ -1100,18 +1056,14 @@ class AccountWebActivity : AppCompatActivity() {
             return
         }
         try {
-            val fileName = URLUtil.guessFileName(url, contentDisposition, mimetype)
+            val disposition = response.headers["Content-Disposition"] ?: response.headers["content-disposition"]
+            val mime = response.headers["Content-Type"] ?: response.headers["content-type"]
+            val fileName = URLUtil.guessFileName(url, disposition, mime)
             val req = DownloadManager.Request(Uri.parse(url)).apply {
                 setTitle(fileName)
-                setMimeType(mimetype)
+                setMimeType(mime)
                 setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
                 setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, fileName)
-                activeCookieManager().getCookie(url)?.let { cookie ->
-                    addRequestHeader("Cookie", cookie)
-                }
-                if (!userAgent.isNullOrBlank()) {
-                    addRequestHeader("User-Agent", userAgent)
-                }
             }
             val dm = getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
             dm.enqueue(req)
@@ -1129,293 +1081,7 @@ class AccountWebActivity : AppCompatActivity() {
         }
     }
 
-    private fun createChromeClient(popupHolder: PopupWindowHolder?): WebChromeClient {
-        return object : WebChromeClient() {
-            override fun onProgressChanged(view: WebView?, newProgress: Int) {
-                super.onProgressChanged(view, newProgress)
-                if (popupHolder == null) {
-                    val mapped = if (tunnelEnabled) 45 + ((newProgress * 55) / 100) else newProgress
-                    updateProgressBars(mapped)
-                    if (newProgress >= 60) {
-                        fadeOutLoadingOverlay()
-                    }
-                }
-            }
-
-            override fun onReceivedTitle(view: WebView?, title: String?) {
-                super.onReceivedTitle(view, title)
-                if (popupHolder != null && !title.isNullOrBlank()) {
-                    popupHolder.titleView.text = title
-                }
-            }
-
-            override fun onCreateWindow(
-                view: WebView?,
-                isDialog: Boolean,
-                isUserGesture: Boolean,
-                resultMsg: Message?
-            ): Boolean {
-                val transport = resultMsg?.obj as? WebView.WebViewTransport ?: return false
-                val popup = openPopupWindow()
-                transport.webView = popup.webView
-                resultMsg.sendToTarget()
-                return true
-            }
-
-            override fun onCloseWindow(window: WebView?) {
-                val holder = popupStack.firstOrNull { it.webView === window }
-                if (holder != null) {
-                    closePopup(holder)
-                }
-            }
-
-            override fun onJsAlert(
-                view: WebView?,
-                url: String?,
-                message: String?,
-                result: JsResult?
-            ): Boolean {
-                if (isFinishing || isDestroyed) {
-                    result?.cancel()
-                    return true
-                }
-                try {
-                    AlertDialog.Builder(this@AccountWebActivity)
-                        .setTitle("muse.ai")
-                        .setMessage(message ?: "")
-                        .setPositiveButton(tr("سمه ده", "OK")) { _, _ -> result?.confirm() }
-                        .setOnCancelListener { result?.cancel() }
-                        .show()
-                } catch (_: Exception) {
-                    result?.cancel()
-                }
-                return true
-            }
-
-            override fun onJsConfirm(
-                view: WebView?,
-                url: String?,
-                message: String?,
-                result: JsResult?
-            ): Boolean {
-                if (isFinishing || isDestroyed) {
-                    result?.cancel()
-                    return true
-                }
-                try {
-                    AlertDialog.Builder(this@AccountWebActivity)
-                        .setTitle("muse.ai")
-                        .setMessage(message ?: "")
-                        .setPositiveButton(tr("هو", "OK")) { _, _ -> result?.confirm() }
-                        .setNegativeButton(tr("لغوه", "Cancel")) { _, _ -> result?.cancel() }
-                        .setOnCancelListener { result?.cancel() }
-                        .show()
-                } catch (_: Exception) {
-                    result?.cancel()
-                }
-                return true
-            }
-
-            override fun onJsPrompt(
-                view: WebView?,
-                url: String?,
-                message: String?,
-                defaultValue: String?,
-                result: JsPromptResult?
-            ): Boolean {
-                if (isFinishing || isDestroyed) {
-                    result?.cancel()
-                    return true
-                }
-                try {
-                    val input = EditText(this@AccountWebActivity).apply {
-                        setText(defaultValue ?: "")
-                    }
-                    AlertDialog.Builder(this@AccountWebActivity)
-                        .setTitle("muse.ai")
-                        .setMessage(message ?: "")
-                        .setView(input)
-                        .setPositiveButton(tr("سمه ده", "OK")) { _, _ ->
-                            result?.confirm(input.text?.toString() ?: "")
-                        }
-                        .setNegativeButton(tr("لغوه", "Cancel")) { _, _ -> result?.cancel() }
-                        .setOnCancelListener { result?.cancel() }
-                        .show()
-                } catch (_: Exception) {
-                    result?.cancel()
-                }
-                return true
-            }
-
-            override fun onShowFileChooser(
-                webView: WebView?,
-                filePathCallback: ValueCallback<Array<Uri>>?,
-                fileChooserParams: FileChooserParams?
-            ): Boolean {
-                pendingFileCallback?.onReceiveValue(null)
-                pendingFileCallback = filePathCallback
-                return try {
-                    val intent = fileChooserParams?.createIntent() ?: Intent(Intent.ACTION_GET_CONTENT).apply {
-                        addCategory(Intent.CATEGORY_OPENABLE)
-                        type = "*/*"
-                    }
-                    fileChooserLauncher.launch(intent)
-                    true
-                } catch (_: ActivityNotFoundException) {
-                    pendingFileCallback?.onReceiveValue(null)
-                    pendingFileCallback = null
-                    false
-                } catch (_: Exception) {
-                    pendingFileCallback?.onReceiveValue(null)
-                    pendingFileCallback = null
-                    false
-                }
-            }
-
-            override fun onPermissionRequest(request: PermissionRequest?) {
-                if (request == null) return
-                val allowed = request.resources.filter {
-                    it == PermissionRequest.RESOURCE_PROTECTED_MEDIA_ID
-                }.toTypedArray()
-                if (allowed.isNotEmpty()) {
-                    request.grant(allowed)
-                } else {
-                    request.deny()
-                }
-            }
-
-            override fun onShowCustomView(view: View?, callback: CustomViewCallback?) {
-                if (view == null) {
-                    callback?.onCustomViewHidden()
-                    return
-                }
-                if (customView != null) {
-                    callback?.onCustomViewHidden()
-                    return
-                }
-                customView = view
-                customViewCallback = callback
-                val wrapper = FrameLayout(this@AccountWebActivity).apply {
-                    setBackgroundColor(Color.BLACK)
-                    addView(
-                        view,
-                        FrameLayout.LayoutParams(
-                            ViewGroup.LayoutParams.MATCH_PARENT,
-                            ViewGroup.LayoutParams.MATCH_PARENT
-                        )
-                    )
-                }
-                customViewContainer = wrapper
-                rootContainer.addView(
-                    wrapper,
-                    FrameLayout.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT,
-                        ViewGroup.LayoutParams.MATCH_PARENT
-                    )
-                )
-            }
-
-            override fun onHideCustomView() {
-                hideCustomView()
-            }
-        }
-    }
-
-    private fun hideCustomView() {
-        customViewContainer?.let { rootContainer.removeView(it) }
-        customViewContainer = null
-        customView = null
-        try {
-            customViewCallback?.onCustomViewHidden()
-        } catch (_: Exception) {
-            // Ignore.
-        }
-        customViewCallback = null
-    }
-
-    private fun createWebViewClient(popupHolder: PopupWindowHolder?): WebViewClient {
-        return object : WebViewClient() {
-            override fun shouldOverrideUrlLoading(
-                view: WebView?,
-                request: WebResourceRequest?
-            ): Boolean {
-                val url = request?.url ?: return true
-                val urlStr = url.toString()
-                if (urlStr == "about:blank" || urlStr.isEmpty()) {
-                    return false
-                }
-                recordOriginFromUrl(urlStr)
-                val scheme = url.scheme?.lowercase() ?: return true
-                return scheme != "https" && scheme != "http"
-            }
-
-            override fun onPageCommitVisible(view: WebView?, url: String?) {
-                super.onPageCommitVisible(view, url)
-                if (popupHolder == null) {
-                    updateProgressBars(78)
-                    fadeOutLoadingOverlay()
-                }
-                if (chromiumMajor in 1..107 && view != null) {
-                    view.evaluateJavascript(
-                        "(function(){if(document.getElementById('muse-old-wv-fix'))return;var s=document.createElement('style');s.id='muse-old-wv-fix';s.textContent='html,body,#root,#__next{min-height:100vh!important;height:100%!important;}[class*=\"h-dvh\"],[class*=\"min-h-dvh\"],[class*=\"h-svh\"]{min-height:100vh!important;height:100vh!important;}';(document.head||document.documentElement).appendChild(s);})();",
-                        null
-                    )
-                }
-            }
-
-            override fun onPageFinished(view: WebView?, url: String?) {
-                super.onPageFinished(view, url)
-                recordOriginFromUrl(url)
-                if (chromiumMajor in 1..107 && view != null) {
-                    view.evaluateJavascript(
-                        "(function(){if(document.getElementById('muse-old-wv-fix'))return;var s=document.createElement('style');s.id='muse-old-wv-fix';s.textContent='html,body,#root,#__next{min-height:100vh!important;height:100%!important;}[class*=\"h-dvh\"],[class*=\"min-h-dvh\"],[class*=\"h-svh\"]{min-height:100vh!important;height:100vh!important;}';(document.head||document.documentElement).appendChild(s);})();",
-                        null
-                    )
-                }
-                if (popupHolder != null) {
-                    val host = try { Uri.parse(url).host } catch (_: Exception) { null }
-                    if (!host.isNullOrBlank() && popupHolder.titleView.text.isNullOrBlank()) {
-                        popupHolder.titleView.text = host
-                    }
-                } else {
-                    updateProgressBars(100)
-                    fadeOutLoadingOverlay()
-                }
-                val cmSnapshot = try { activeCookieManager() } catch (_: Exception) { null }
-                val shouldSaveLegacy = !usingMultiProfile && legacySessionReady
-                val currentId = accountId
-                worker.execute {
-                    try {
-                        cmSnapshot?.flush()
-                        if (shouldSaveLegacy && cmSnapshot != null) {
-                            saveCurrentLegacySession(currentId, cmSnapshot)
-                        }
-                    } catch (_: Exception) {
-                        // Ignore background flush errors.
-                    }
-                }
-            }
-
-            override fun onReceivedError(
-                view: WebView?,
-                request: WebResourceRequest?,
-                error: WebResourceError?
-            ) {
-                super.onReceivedError(view, request, error)
-                if (popupHolder == null && request?.isForMainFrame == true) {
-                    val desc = error?.description?.toString() ?: tr("د اتصال تېروتنه", "Connection error")
-                    showLoadingState(
-                        title = tr("پاڼه خلاصه نه شوه", "Could not load page"),
-                        body = desc,
-                        showActions = true,
-                        progress = 0
-                    )
-                }
-            }
-        }
-    }
-
-    private fun openPopupWindow(): PopupWindowHolder {
+    private fun openPopupSession(): PopupHolder {
         val container = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             layoutDirection = View.LAYOUT_DIRECTION_LTR
@@ -1451,12 +1117,13 @@ class AccountWebActivity : AppCompatActivity() {
             }
         }
 
-        val popupWebView = WebView(this)
-        val holder = PopupWindowHolder(container, popupWebView, titleView)
+        val popupSession = createIsolatedSession()
+        val popupGeckoView = GeckoView(this)
+        val holder = PopupHolder(container, popupGeckoView, popupSession, titleView)
 
         val backBtn = makeVectorButton(R.drawable.ic_arrow_back, tr("شاته", "Back")) {
-            if (popupWebView.canGoBack()) {
-                popupWebView.goBack()
+            if (holder.canGoBack) {
+                popupSession.goBack()
             } else {
                 closePopup(holder)
             }
@@ -1482,14 +1149,13 @@ class AccountWebActivity : AppCompatActivity() {
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(1))
         }
 
-        configureIsolatedWebView(popupWebView, isPopup = true)
-        popupWebView.webViewClient = createWebViewClient(holder)
-        popupWebView.webChromeClient = createChromeClient(holder)
+        attachDelegates(popupSession, holder)
+        popupGeckoView.setSession(popupSession)
 
         container.addView(header)
         container.addView(divider)
         container.addView(
-            popupWebView,
+            popupGeckoView,
             LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 0,
@@ -1499,21 +1165,19 @@ class AccountWebActivity : AppCompatActivity() {
 
         popupStack.add(holder)
         rootContainer.addView(container)
-        popupWebView.requestFocus()
         return holder
     }
 
-    private fun closePopup(holder: PopupWindowHolder) {
+    private fun closePopup(holder: PopupHolder) {
         if (!popupStack.remove(holder)) return
         try {
-            holder.webView.stopLoading()
+            holder.session.stop()
+            holder.geckoView.releaseSession()
+            holder.session.close()
             rootContainer.removeView(holder.container)
-            holder.webView.destroy()
         } catch (_: Exception) {
             // Ignore teardown errors.
         }
-        activeCookieManager().flush()
-        persistLegacyCookiesIfNeeded()
     }
 
     private fun closeAllPopups() {
@@ -1523,22 +1187,30 @@ class AccountWebActivity : AppCompatActivity() {
         }
     }
 
-    private fun mountIsolatedWebView() {
-        val webView = WebView(this)
-        configureIsolatedWebView(webView, isPopup = false)
-        webView.webViewClient = createWebViewClient(popupHolder = null)
-        webView.webChromeClient = createChromeClient(popupHolder = null)
+    @SuppressLint("ClickableViewAccessibility")
+    private fun mountMainGeckoSession() {
+        val runtime = GeckoEngine.getOrCreateRuntime(applicationContext)
+        val session = createIsolatedSession()
+        val geckoView = GeckoView(this).apply {
+            layoutDirection = View.LAYOUT_DIRECTION_LTR
+            setBackgroundColor(Color.parseColor("#06090D"))
+        }
 
-        accountWebView = webView
+        attachDelegates(session, popupHolder = null)
+        session.open(runtime)
+        geckoView.setSession(session)
+
+        mainSession = session
+        mainGeckoView = geckoView
         rootContainer.addView(
-            webView,
+            geckoView,
             0,
             FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT
             )
         )
-        webView.loadUrl("https://muse.ai")
+        session.loadUri(MUSE_URL)
     }
 
     private fun showBlockedError(code: String, detail: String?) {
@@ -1576,28 +1248,11 @@ class AccountWebActivity : AppCompatActivity() {
         )
     }
 
-    private fun persistLegacyCookiesIfNeeded() {
-        try {
-            activeCookieManager().flush()
-        } catch (_: Exception) {
-            // Ignore.
-        }
-        if (!usingMultiProfile && legacySessionReady) {
-            saveCurrentLegacySession(accountId, CookieManager.getInstance())
-        }
-    }
-
-    override fun onPause() {
-        persistLegacyCookiesIfNeeded()
-        super.onPause()
-    }
-
     private fun closeAndExit() {
         closeAllPopups()
-        hideCustomView()
-        persistLegacyCookiesIfNeeded()
         stopOrbitAnimation()
         tunnelManager.stopTunnel(accountId)
+        GeckoEngine.applyFailClosedBlock()
         AppRuntime.publishTunnelEvent(
             JSONObject()
                 .put("accountId", accountId)
@@ -1609,22 +1264,24 @@ class AccountWebActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
-        pendingFileCallback?.onReceiveValue(null)
-        pendingFileCallback = null
+        pendingFileResult?.let { prev ->
+            pendingFilePrompt?.let { pf -> prev.complete(pf.dismiss()) }
+        }
+        pendingFileResult = null
+        pendingFilePrompt = null
         closeAllPopups()
-        hideCustomView()
-        persistLegacyCookiesIfNeeded()
         stopOrbitAnimation()
         tunnelManager.stopTunnel(accountId)
-        if (proxyApplied && WebViewFeature.isFeatureSupported(WebViewFeature.PROXY_OVERRIDE)) {
-            try {
-                ProxyController.getInstance().clearProxyOverride({ r -> r.run() }, {})
-            } catch (_: Exception) {
-                // Ignore.
-            }
+        GeckoEngine.applyFailClosedBlock()
+        try {
+            mainSession?.stop()
+            mainGeckoView?.releaseSession()
+            mainSession?.close()
+        } catch (_: Exception) {
+            // Ignore teardown errors.
         }
-        accountWebView?.destroy()
-        accountWebView = null
+        mainSession = null
+        mainGeckoView = null
         worker.shutdownNow()
         super.onDestroy()
     }
@@ -1676,6 +1333,7 @@ class AccountWebActivity : AppCompatActivity() {
     }
 
     companion object {
+        private const val MUSE_URL = "https://muse.ai"
         const val EXTRA_ACCOUNT_JSON = "account_json"
         const val EXTRA_ACCOUNT_ID = "account_id"
         const val EXTRA_ACCOUNT_NAME = "account_name"

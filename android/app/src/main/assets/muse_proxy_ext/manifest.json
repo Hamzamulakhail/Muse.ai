@@ -1,0 +1,20 @@
+{
+  "manifest_version": 2,
+  "name": "Muse Proxy Controller",
+  "version": "1.0",
+  "permissions": [
+    "proxy",
+    "nativeMessaging",
+    "geckoViewAddons",
+    "<all_urls>"
+  ],
+  "background": {
+    "scripts": ["background.js"]
+  },
+  "browser_specific_settings": {
+    "gecko": {
+      "id": "muse-proxy@rmautomation.local",
+      "strict_min_version": "109.0"
+    }
+  }
+}
