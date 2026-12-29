@@ -29,7 +29,7 @@
 
         <activity
             android:name=".AccountWebActivity"
-            android:configChanges="orientation|screenSize|keyboardHidden|uiMode"
+            android:configChanges="orientation|screenSize|keyboardHidden|uiMode|locale|layoutDirection"
             android:exported="false"
             android:hardwareAccelerated="true"
             android:theme="@style/Theme.MuseMultipleAccounts"

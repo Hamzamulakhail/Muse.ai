@@ -3,6 +3,11 @@ package com.rmautomation.musemobile
 import android.animation.ObjectAnimator
 import android.animation.ValueAnimator
 import android.annotation.SuppressLint
+import android.app.AlertDialog
+import android.app.DownloadManager
+import android.content.ActivityNotFoundException
+import android.content.Context
+import android.content.Intent
 import android.content.res.ColorStateList
 import android.graphics.Canvas
 import android.graphics.Color
@@ -15,7 +20,9 @@ import android.graphics.Typeface
 import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.RippleDrawable
+import android.net.Uri
 import android.os.Bundle
+import android.os.Environment
 import android.os.Message
 import android.text.TextUtils
 import android.view.Gravity
@@ -24,6 +31,11 @@ import android.view.ViewGroup
 import android.view.animation.DecelerateInterpolator
 import android.view.animation.LinearInterpolator
 import android.webkit.CookieManager
+import android.webkit.JsPromptResult
+import android.webkit.JsResult
+import android.webkit.PermissionRequest
+import android.webkit.URLUtil
+import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
@@ -31,12 +43,15 @@ import android.webkit.WebSettings
 import android.webkit.WebStorage
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.ImageButton
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
+import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
@@ -52,16 +67,25 @@ import java.util.concurrent.Executors
 
 /**
  * Isolated full-screen browser Activity for a single account.
- * Guarantees 100% separate sessions across ALL Android WebView versions:
- *  - Newer WebViews: native androidx.webkit ProfileStore + profile.cookieManager isolation.
- *  - Older WebViews without MULTI_PROFILE: encrypted Keystore per-account Cookie + Origin vault
- *    that saves outgoing account cookies, wipes CookieManager/WebStorage cleanly, and restores
- *    only the target account's session before loadUrl().
- *
- * Also enforces strict language separation (pure Pashto or pure English) and a fail-closed
- * tunnel Kill Switch (WG / SSH / SSH+SSL / SSL Proxy).
+ * Designed for full Chrome / Muse desktop parity:
+ *  - Real stacked child popup WebViews (onCreateWindow / onCloseWindow) sharing the exact same
+ *    isolated account session so OAuth connectors, settings dialogs, and target=_blank links work.
+ *  - Locked LTR web viewport so Pashto RTL native chrome never flips or hides muse.ai's sidebar.
+ *  - Clean Chrome User-Agent (strips "; wv" and "Version/x.y") plus a 1-tap Desktop/Mobile toggle
+ *    (saved per account) so users can use mobile drawer mode or full desktop pinned sidebar mode.
+ *  - Full JS dialogs (alert/confirm/prompt), file chooser uploads, fullscreen media, IME insets,
+ *    and HTTP(S) + about:blank navigation handling.
+ *  - Guarantees 100% separate sessions across ALL Android WebView versions:
+ *      * Newer WebViews: native androidx.webkit ProfileStore + profile.cookieManager isolation.
+ *      * Older WebViews: AES-256-GCM encrypted Keystore per-account Cookie + Origin vault.
  */
 class AccountWebActivity : AppCompatActivity() {
+
+    private data class PopupWindowHolder(
+        val container: LinearLayout,
+        val webView: WebView,
+        val titleView: TextView
+    )
 
     private lateinit var rootContainer: FrameLayout
     private lateinit var loadingOverlay: FrameLayout
@@ -76,9 +100,40 @@ class AccountWebActivity : AppCompatActivity() {
     private lateinit var shieldPill: LinearLayout
     private lateinit var shieldText: TextView
     private lateinit var reloadButton: ImageButton
+    private lateinit var modeToggleButton: ImageButton
 
     private var orbitAnimator: ObjectAnimator? = null
     private var accountWebView: WebView? = null
+    private val popupStack: MutableList<PopupWindowHolder> = mutableListOf()
+
+    private var customView: View? = null
+    private var customViewCallback: WebChromeClient.CustomViewCallback? = null
+    private var customViewContainer: FrameLayout? = null
+
+    private var pendingFileCallback: ValueCallback<Array<Uri>>? = null
+    private val fileChooserLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        val callback = pendingFileCallback
+        pendingFileCallback = null
+        if (callback == null) return@registerForActivityResult
+        if (result.resultCode != RESULT_OK || result.data == null) {
+            callback.onReceiveValue(null)
+            return@registerForActivityResult
+        }
+        val data = result.data!!
+        val uris = mutableListOf<Uri>()
+        val clip = data.clipData
+        if (clip != null && clip.itemCount > 0) {
+            for (i in 0 until clip.itemCount) {
+                clip.getItemAt(i)?.uri?.let { uris.add(it) }
+            }
+        } else {
+            data.data?.let { uris.add(it) }
+        }
+        callback.onReceiveValue(if (uris.isEmpty()) null else uris.toTypedArray())
+    }
+
     private lateinit var vault: SecureVault
     private lateinit var tunnelManager: TunnelManager
     private val worker = Executors.newSingleThreadExecutor()
@@ -93,6 +148,8 @@ class AccountWebActivity : AppCompatActivity() {
     private var hasReceivedPageError: Boolean = false
     private var usingMultiProfile: Boolean = false
     private var legacySessionReady: Boolean = false
+    private var desktopMode: Boolean = false
+    private var defaultUserAgent: String = ""
 
     private val visitedOrigins: MutableSet<String> = Collections.synchronizedSet(
         LinkedHashSet<String>().apply {
@@ -112,6 +169,37 @@ class AccountWebActivity : AppCompatActivity() {
 
     private fun tr(ps: String, en: String): String = if (isEn()) en else ps
 
+    private fun prefs() = getSharedPreferences("muse_browser_prefs", Context.MODE_PRIVATE)
+
+    private fun loadDesktopPref(): Boolean = prefs().getBoolean("desktop_$accountId", false)
+
+    private fun saveDesktopPref(enabled: Boolean) {
+        prefs().edit().putBoolean("desktop_$accountId", enabled).apply()
+    }
+
+    private fun cleanMobileUserAgent(base: String): String {
+        return base
+            .replace("; wv", "")
+            .replace(Regex("\\s*Version/\\d+(?:\\.\\d+)*"), "")
+            .replace(Regex("\\s{2,}"), " ")
+            .trim()
+    }
+
+    private fun desktopUserAgent(base: String): String {
+        val chromeMatch = Regex("Chrome/([0-9.]+)").find(base)
+        val chromeVer = chromeMatch?.groupValues?.getOrNull(1) ?: "131.0.0.0"
+        return "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/$chromeVer Safari/537.36"
+    }
+
+    private fun activeUserAgent(): String {
+        val base = defaultUserAgent.ifBlank {
+            try { WebSettings.getDefaultUserAgent(this) } catch (_: Exception) { "" }
+        }
+        return if (desktopMode) desktopUserAgent(base) else cleanMobileUserAgent(base)
+    }
+
+    private fun profileNameForAccount(): String = "muse_account_$accountId"
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
@@ -129,6 +217,8 @@ class AccountWebActivity : AppCompatActivity() {
             else -> "WG"
         }
         usingMultiProfile = WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)
+        desktopMode = loadDesktopPref()
+        defaultUserAgent = try { WebSettings.getDefaultUserAgent(this) } catch (_: Exception) { "" }
 
         vault = SecureVault(applicationContext)
         tunnelManager = AppRuntime.getOrCreateTunnelManager(applicationContext, vault)
@@ -138,6 +228,19 @@ class AccountWebActivity : AppCompatActivity() {
 
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
+                if (customView != null) {
+                    hideCustomView()
+                    return
+                }
+                val topPopup = popupStack.lastOrNull()
+                if (topPopup != null) {
+                    if (topPopup.webView.canGoBack()) {
+                        topPopup.webView.goBack()
+                    } else {
+                        closePopup(topPopup)
+                    }
+                    return
+                }
                 val wv = accountWebView
                 if (wv != null && wv.canGoBack()) {
                     wv.goBack()
@@ -154,13 +257,16 @@ class AccountWebActivity : AppCompatActivity() {
     private fun buildChromeUi(accountName: String, accountColor: String) {
         val outer = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            layoutDirection = if (isEn()) View.LAYOUT_DIRECTION_LTR else View.LAYOUT_DIRECTION_RTL
+            // Keep outer wrapper LTR so web content / sidebars never flip off-screen in Pashto mode;
+            // native topBar explicitly mirrors itself according to app language.
+            layoutDirection = View.LAYOUT_DIRECTION_LTR
             setBackgroundColor(Color.parseColor("#06090D"))
         }
 
         val topBar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
+            layoutDirection = if (isEn()) View.LAYOUT_DIRECTION_LTR else View.LAYOUT_DIRECTION_RTL
             setBackgroundColor(Color.parseColor("#0B1017"))
             setPadding(dp(12), dp(8), dp(12), dp(8))
             layoutParams = LinearLayout.LayoutParams(
@@ -170,7 +276,12 @@ class AccountWebActivity : AppCompatActivity() {
         }
 
         val backBtn = makeVectorButton(R.drawable.ic_arrow_back, tr("شاته", "Back")) {
-            closeAndExit()
+            val topPopup = popupStack.lastOrNull()
+            if (topPopup != null) {
+                closePopup(topPopup)
+            } else {
+                closeAndExit()
+            }
         }
         if (!isEn()) {
             backBtn.rotation = 180f
@@ -185,7 +296,7 @@ class AccountWebActivity : AppCompatActivity() {
                 )
             }
             layoutParams = LinearLayout.LayoutParams(dp(9), dp(9)).apply {
-                marginStart = dp(12)
+                marginStart = dp(10)
                 marginEnd = dp(8)
             }
         }
@@ -206,7 +317,7 @@ class AccountWebActivity : AppCompatActivity() {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             visibility = View.GONE
-            setPadding(dp(9), dp(4), dp(9), dp(4))
+            setPadding(dp(8), dp(4), dp(8), dp(4))
             background = GradientDrawable().apply {
                 cornerRadius = dpF(99f)
                 setColor(Color.parseColor("#2410B981"))
@@ -216,7 +327,7 @@ class AccountWebActivity : AppCompatActivity() {
                 ViewGroup.LayoutParams.WRAP_CONTENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT
             ).apply {
-                marginEnd = dp(10)
+                marginEnd = dp(8)
             }
         }
         shieldPill.addView(
@@ -236,18 +347,32 @@ class AccountWebActivity : AppCompatActivity() {
         shieldPill.addView(shieldText)
         topBar.addView(shieldPill)
 
+        modeToggleButton = makeVectorButton(
+            if (desktopMode) R.drawable.ic_mobile else R.drawable.ic_desktop,
+            if (desktopMode) tr("موبایل حالت", "Mobile view") else tr("کمپیوټر حالت", "Desktop view")
+        ) {
+            toggleDesktopMode()
+        }.apply {
+            layoutParams = LinearLayout.LayoutParams(dp(38), dp(38)).apply {
+                marginEnd = dp(8)
+            }
+        }
+        topBar.addView(modeToggleButton)
+
         reloadButton = makeVectorButton(R.drawable.ic_refresh, tr("بیا لوډول", "Reload")) {
             reloadButton.animate().rotationBy(360f).setDuration(420).setInterpolator(DecelerateInterpolator()).start()
-            val wv = accountWebView
-            if (wv != null) {
+            val target = popupStack.lastOrNull()?.webView ?: accountWebView
+            if (target != null) {
                 hasReceivedPageError = false
-                showLoadingState(
-                    title = tr("بیا لوډېږي...", "Reloading..."),
-                    body = "https://muse.ai",
-                    showActions = false,
-                    progress = 18
-                )
-                wv.reload()
+                if (target === accountWebView) {
+                    showLoadingState(
+                        title = tr("بیا لوډېږي...", "Reloading..."),
+                        body = target.url ?: "https://muse.ai",
+                        showActions = false,
+                        progress = 18
+                    )
+                }
+                target.reload()
             } else {
                 retrySession()
             }
@@ -275,6 +400,7 @@ class AccountWebActivity : AppCompatActivity() {
         outer.addView(progressTrack)
 
         rootContainer = FrameLayout(this).apply {
+            layoutDirection = View.LAYOUT_DIRECTION_LTR
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 0,
@@ -283,6 +409,7 @@ class AccountWebActivity : AppCompatActivity() {
         }
 
         loadingOverlay = FrameLayout(this).apply {
+            layoutDirection = if (isEn()) View.LAYOUT_DIRECTION_LTR else View.LAYOUT_DIRECTION_RTL
             setBackgroundColor(Color.parseColor("#F506090D"))
             layoutParams = FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
@@ -442,11 +569,50 @@ class AccountWebActivity : AppCompatActivity() {
 
         ViewCompat.setOnApplyWindowInsetsListener(outer) { view, insets ->
             val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
-            view.setPadding(bars.left, bars.top, bars.right, bars.bottom)
+            val ime = insets.getInsets(WindowInsetsCompat.Type.ime())
+            view.setPadding(
+                bars.left,
+                bars.top,
+                bars.right,
+                maxOf(bars.bottom, ime.bottom)
+            )
             insets
         }
         setContentView(outer)
         startOrbitAnimation()
+    }
+
+    private fun toggleDesktopMode() {
+        desktopMode = !desktopMode
+        saveDesktopPref(desktopMode)
+        modeToggleButton.setImageResource(if (desktopMode) R.drawable.ic_mobile else R.drawable.ic_desktop)
+        modeToggleButton.contentDescription = if (desktopMode) {
+            tr("موبایل حالت", "Mobile view")
+        } else {
+            tr("کمپیوټر حالت", "Desktop view")
+        }
+        val msg = if (desktopMode) {
+            tr("کمپیوټر حالت فعال شو", "Desktop view enabled")
+        } else {
+            tr("موبایل حالت فعال شو", "Mobile view enabled")
+        }
+        Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
+
+        val ua = activeUserAgent()
+        accountWebView?.let { wv ->
+            wv.settings.userAgentString = ua
+            wv.settings.useWideViewPort = true
+            wv.settings.loadWithOverviewMode = true
+            hasReceivedPageError = false
+            showLoadingState(
+                title = if (desktopMode) tr("کمپیوټر بڼه لوډېږي...", "Loading desktop view...") else tr("موبایل بڼه لوډېږي...", "Loading mobile view..."),
+                body = wv.url ?: "https://muse.ai",
+                showActions = false,
+                progress = 20
+            )
+            wv.reload()
+        }
+        popupStack.forEach { it.webView.settings.userAgentString = ua }
     }
 
     private fun makeVectorButton(iconRes: Int, description: String, onClick: () -> Unit): ImageButton {
@@ -533,7 +699,7 @@ class AccountWebActivity : AppCompatActivity() {
         stopOrbitAnimation()
         loadingOverlay.animate()
             .alpha(0f)
-            .setDuration(280)
+            .setDuration(260)
             .withEndAction {
                 loadingOverlay.visibility = View.GONE
                 loadingOverlay.alpha = 1f
@@ -551,7 +717,7 @@ class AccountWebActivity : AppCompatActivity() {
                 showActions = false,
                 progress = 20
             )
-            wv.loadUrl("https://muse.ai")
+            wv.loadUrl(wv.url ?: "https://muse.ai")
         } else {
             showLoadingState(
                 title = if (tunnelEnabled) {
@@ -679,9 +845,17 @@ class AccountWebActivity : AppCompatActivity() {
         val cm = CookieManager.getInstance()
         val previousId = vault.getLastLegacyAccountId()
         if (previousId != null && previousId != accountId) {
-            // Save the outgoing account's live cookies before switching!
             saveCurrentLegacySession(previousId, cm)
-            // Wipe ALL default WebView cookies & storage so zero session bleeds across accounts.
+            cm.removeAllCookies {
+                cm.flush()
+                WebStorage.getInstance().deleteAllData()
+                restoreLegacySessionForCurrentAccount(cm) {
+                    vault.setLastLegacyAccountId(accountId)
+                    legacySessionReady = true
+                    mountIsolatedWebView()
+                }
+            }
+        } else if (previousId == null) {
             cm.removeAllCookies {
                 cm.flush()
                 WebStorage.getInstance().deleteAllData()
@@ -692,30 +866,16 @@ class AccountWebActivity : AppCompatActivity() {
                 }
             }
         } else {
-            if (previousId == null) {
-                // First time isolating a new account on a legacy WebView: wipe any leftover global cookies.
-                cm.removeAllCookies {
-                    cm.flush()
-                    WebStorage.getInstance().deleteAllData()
-                    restoreLegacySessionForCurrentAccount(cm) {
-                        vault.setLastLegacyAccountId(accountId)
-                        legacySessionReady = true
-                        mountIsolatedWebView()
-                    }
-                }
-            } else {
-                // Same account reopened: keep live storage and just ensure visited origins load.
-                loadSavedOriginsIntoMemory(accountId)
-                legacySessionReady = true
-                mountIsolatedWebView()
-            }
+            loadSavedOriginsIntoMemory(accountId)
+            legacySessionReady = true
+            mountIsolatedWebView()
         }
     }
 
     private fun recordOriginFromUrl(rawUrl: String?) {
         if (rawUrl.isNullOrBlank()) return
         try {
-            val uri = android.net.Uri.parse(rawUrl)
+            val uri = Uri.parse(rawUrl)
             val scheme = uri.scheme?.lowercase() ?: return
             val host = uri.host?.lowercase() ?: return
             if (scheme == "https" || scheme == "http") {
@@ -830,92 +990,480 @@ class AccountWebActivity : AppCompatActivity() {
         onDone()
     }
 
+    private fun activeCookieManager(): CookieManager {
+        return if (usingMultiProfile) {
+            ProfileStore.getInstance().getOrCreateProfile(profileNameForAccount()).cookieManager
+        } else {
+            CookieManager.getInstance()
+        }
+    }
+
     @SuppressLint("SetJavaScriptEnabled")
-    private fun mountIsolatedWebView() {
-        val webView = WebView(this).apply {
-            setBackgroundColor(Color.parseColor("#06090D"))
-            settings.javaScriptEnabled = true
-            settings.domStorageEnabled = true
-            settings.databaseEnabled = true
-            settings.javaScriptCanOpenWindowsAutomatically = true
-            settings.setSupportMultipleWindows(true)
-            settings.loadWithOverviewMode = true
-            settings.useWideViewPort = true
-            settings.userAgentString = settings.userAgentString.replace("; wv", "")
+    private fun configureIsolatedWebView(webView: WebView, isPopup: Boolean) {
+        webView.layoutDirection = View.LAYOUT_DIRECTION_LTR
+        webView.setBackgroundColor(Color.parseColor("#06090D"))
+        webView.isFocusable = true
+        webView.isFocusableInTouchMode = true
+        webView.isVerticalScrollBarEnabled = false
+        webView.isHorizontalScrollBarEnabled = false
 
-            if (usingMultiProfile) {
-                val profileName = "muse_account_$accountId"
-                val profile = ProfileStore.getInstance().getOrCreateProfile(profileName)
-                WebViewCompat.setProfile(this, profileName)
-                profile.cookieManager.setAcceptThirdPartyCookies(this, true)
-            } else {
-                clearCache(true)
-                CookieManager.getInstance().setAcceptCookie(true)
-                CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
+        webView.settings.apply {
+            javaScriptEnabled = true
+            domStorageEnabled = true
+            databaseEnabled = true
+            javaScriptCanOpenWindowsAutomatically = true
+            setSupportMultipleWindows(true)
+            loadWithOverviewMode = true
+            useWideViewPort = true
+            setSupportZoom(true)
+            builtInZoomControls = true
+            displayZoomControls = false
+            textZoom = 100
+            cacheMode = WebSettings.LOAD_DEFAULT
+            mediaPlaybackRequiresUserGesture = false
+            allowContentAccess = true
+            allowFileAccess = false
+            mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
+            userAgentString = activeUserAgent()
+        }
+
+        if (usingMultiProfile) {
+            val profileName = profileNameForAccount()
+            val profile = ProfileStore.getInstance().getOrCreateProfile(profileName)
+            WebViewCompat.setProfile(webView, profileName)
+            profile.cookieManager.setAcceptCookie(true)
+            profile.cookieManager.setAcceptThirdPartyCookies(webView, true)
+        } else {
+            if (!isPopup) webView.clearCache(true)
+            val cm = CookieManager.getInstance()
+            cm.setAcceptCookie(true)
+            cm.setAcceptThirdPartyCookies(webView, true)
+        }
+
+        webView.setDownloadListener { url, userAgent, contentDisposition, mimetype, _ ->
+            handleDownload(url, userAgent, contentDisposition, mimetype)
+        }
+    }
+
+    private fun handleDownload(
+        url: String?,
+        userAgent: String?,
+        contentDisposition: String?,
+        mimetype: String?
+    ) {
+        if (url.isNullOrBlank()) return
+        if (!url.startsWith("https://") && !url.startsWith("http://")) return
+        if (tunnelEnabled) {
+            Toast.makeText(
+                this,
+                tr(
+                    "د خوندیتوب لپاره ډاونلوډ په تونل حالت کې بند دی.",
+                    "Direct downloads are blocked while tunnel Kill Switch is active."
+                ),
+                Toast.LENGTH_SHORT
+            ).show()
+            return
+        }
+        try {
+            val fileName = URLUtil.guessFileName(url, contentDisposition, mimetype)
+            val req = DownloadManager.Request(Uri.parse(url)).apply {
+                setTitle(fileName)
+                setMimeType(mimetype)
+                setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
+                setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, fileName)
+                activeCookieManager().getCookie(url)?.let { cookie ->
+                    addRequestHeader("Cookie", cookie)
+                }
+                if (!userAgent.isNullOrBlank()) {
+                    addRequestHeader("User-Agent", userAgent)
+                }
             }
+            val dm = getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
+            dm.enqueue(req)
+            Toast.makeText(
+                this,
+                tr("ډاونلوډ پیل شو: $fileName", "Download started: $fileName"),
+                Toast.LENGTH_SHORT
+            ).show()
+        } catch (_: Exception) {
+            Toast.makeText(
+                this,
+                tr("فایل ډاونلوډ نه شو.", "Could not start download."),
+                Toast.LENGTH_SHORT
+            ).show()
+        }
+    }
 
-            webViewClient = object : WebViewClient() {
-                override fun shouldOverrideUrlLoading(
-                    view: WebView?,
-                    request: WebResourceRequest?
-                ): Boolean {
-                    val urlStr = request?.url?.toString()
-                    recordOriginFromUrl(urlStr)
-                    val scheme = request?.url?.scheme?.lowercase() ?: return true
-                    return scheme != "https" && scheme != "http"
-                }
-
-                override fun onPageFinished(view: WebView?, url: String?) {
-                    super.onPageFinished(view, url)
-                    recordOriginFromUrl(url)
-                    if (!usingMultiProfile && legacySessionReady) {
-                        saveCurrentLegacySession(accountId, CookieManager.getInstance())
-                    }
-                    updateProgressBars(100)
-                    fadeOutLoadingOverlay()
-                }
-
-                override fun onReceivedError(
-                    view: WebView?,
-                    request: WebResourceRequest?,
-                    error: WebResourceError?
-                ) {
-                    super.onReceivedError(view, request, error)
-                    if (request?.isForMainFrame == true) {
-                        val desc = error?.description?.toString() ?: tr("د اتصال تېروتنه", "Connection error")
-                        showLoadingState(
-                            title = tr("پاڼه خلاصه نه شوه", "Could not load page"),
-                            body = desc,
-                            showActions = true,
-                            progress = 0
-                        )
-                    }
-                }
-            }
-
-            webChromeClient = object : WebChromeClient() {
-                override fun onProgressChanged(view: WebView?, newProgress: Int) {
-                    super.onProgressChanged(view, newProgress)
+    private fun createChromeClient(popupHolder: PopupWindowHolder?): WebChromeClient {
+        return object : WebChromeClient() {
+            override fun onProgressChanged(view: WebView?, newProgress: Int) {
+                super.onProgressChanged(view, newProgress)
+                if (popupHolder == null) {
                     val mapped = if (tunnelEnabled) 45 + ((newProgress * 55) / 100) else newProgress
                     updateProgressBars(mapped)
                     if (newProgress >= 85) {
                         fadeOutLoadingOverlay()
                     }
                 }
+            }
 
-                override fun onCreateWindow(
-                    view: WebView?,
-                    isDialog: Boolean,
-                    isUserGesture: Boolean,
-                    resultMsg: Message?
-                ): Boolean {
-                    val transport = resultMsg?.obj as? WebView.WebViewTransport ?: return false
-                    transport.webView = view
-                    resultMsg.sendToTarget()
+            override fun onReceivedTitle(view: WebView?, title: String?) {
+                super.onReceivedTitle(view, title)
+                if (popupHolder != null && !title.isNullOrBlank()) {
+                    popupHolder.titleView.text = title
+                }
+            }
+
+            override fun onCreateWindow(
+                view: WebView?,
+                isDialog: Boolean,
+                isUserGesture: Boolean,
+                resultMsg: Message?
+            ): Boolean {
+                val transport = resultMsg?.obj as? WebView.WebViewTransport ?: return false
+                val popup = openPopupWindow()
+                transport.webView = popup.webView
+                resultMsg.sendToTarget()
+                return true
+            }
+
+            override fun onCloseWindow(window: WebView?) {
+                val holder = popupStack.firstOrNull { it.webView === window }
+                if (holder != null) {
+                    closePopup(holder)
+                }
+            }
+
+            override fun onJsAlert(
+                view: WebView?,
+                url: String?,
+                message: String?,
+                result: JsResult?
+            ): Boolean {
+                if (isFinishing || isDestroyed) {
+                    result?.cancel()
                     return true
+                }
+                try {
+                    AlertDialog.Builder(this@AccountWebActivity)
+                        .setTitle("muse.ai")
+                        .setMessage(message ?: "")
+                        .setPositiveButton(tr("سمه ده", "OK")) { _, _ -> result?.confirm() }
+                        .setOnCancelListener { result?.cancel() }
+                        .show()
+                } catch (_: Exception) {
+                    result?.cancel()
+                }
+                return true
+            }
+
+            override fun onJsConfirm(
+                view: WebView?,
+                url: String?,
+                message: String?,
+                result: JsResult?
+            ): Boolean {
+                if (isFinishing || isDestroyed) {
+                    result?.cancel()
+                    return true
+                }
+                try {
+                    AlertDialog.Builder(this@AccountWebActivity)
+                        .setTitle("muse.ai")
+                        .setMessage(message ?: "")
+                        .setPositiveButton(tr("هو", "OK")) { _, _ -> result?.confirm() }
+                        .setNegativeButton(tr("لغوه", "Cancel")) { _, _ -> result?.cancel() }
+                        .setOnCancelListener { result?.cancel() }
+                        .show()
+                } catch (_: Exception) {
+                    result?.cancel()
+                }
+                return true
+            }
+
+            override fun onJsPrompt(
+                view: WebView?,
+                url: String?,
+                message: String?,
+                defaultValue: String?,
+                result: JsPromptResult?
+            ): Boolean {
+                if (isFinishing || isDestroyed) {
+                    result?.cancel()
+                    return true
+                }
+                try {
+                    val input = EditText(this@AccountWebActivity).apply {
+                        setText(defaultValue ?: "")
+                    }
+                    AlertDialog.Builder(this@AccountWebActivity)
+                        .setTitle("muse.ai")
+                        .setMessage(message ?: "")
+                        .setView(input)
+                        .setPositiveButton(tr("سمه ده", "OK")) { _, _ ->
+                            result?.confirm(input.text?.toString() ?: "")
+                        }
+                        .setNegativeButton(tr("لغوه", "Cancel")) { _, _ -> result?.cancel() }
+                        .setOnCancelListener { result?.cancel() }
+                        .show()
+                } catch (_: Exception) {
+                    result?.cancel()
+                }
+                return true
+            }
+
+            override fun onShowFileChooser(
+                webView: WebView?,
+                filePathCallback: ValueCallback<Array<Uri>>?,
+                fileChooserParams: FileChooserParams?
+            ): Boolean {
+                pendingFileCallback?.onReceiveValue(null)
+                pendingFileCallback = filePathCallback
+                return try {
+                    val intent = fileChooserParams?.createIntent() ?: Intent(Intent.ACTION_GET_CONTENT).apply {
+                        addCategory(Intent.CATEGORY_OPENABLE)
+                        type = "*/*"
+                    }
+                    fileChooserLauncher.launch(intent)
+                    true
+                } catch (_: ActivityNotFoundException) {
+                    pendingFileCallback?.onReceiveValue(null)
+                    pendingFileCallback = null
+                    false
+                } catch (_: Exception) {
+                    pendingFileCallback?.onReceiveValue(null)
+                    pendingFileCallback = null
+                    false
+                }
+            }
+
+            override fun onPermissionRequest(request: PermissionRequest?) {
+                if (request == null) return
+                val allowed = request.resources.filter {
+                    it == PermissionRequest.RESOURCE_PROTECTED_MEDIA_ID
+                }.toTypedArray()
+                if (allowed.isNotEmpty()) {
+                    request.grant(allowed)
+                } else {
+                    request.deny()
+                }
+            }
+
+            override fun onShowCustomView(view: View?, callback: CustomViewCallback?) {
+                if (view == null) {
+                    callback?.onCustomViewHidden()
+                    return
+                }
+                if (customView != null) {
+                    callback?.onCustomViewHidden()
+                    return
+                }
+                customView = view
+                customViewCallback = callback
+                val wrapper = FrameLayout(this@AccountWebActivity).apply {
+                    setBackgroundColor(Color.BLACK)
+                    addView(
+                        view,
+                        FrameLayout.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT,
+                            ViewGroup.LayoutParams.MATCH_PARENT
+                        )
+                    )
+                }
+                customViewContainer = wrapper
+                rootContainer.addView(
+                    wrapper,
+                    FrameLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.MATCH_PARENT
+                    )
+                )
+            }
+
+            override fun onHideCustomView() {
+                hideCustomView()
+            }
+        }
+    }
+
+    private fun hideCustomView() {
+        customViewContainer?.let { rootContainer.removeView(it) }
+        customViewContainer = null
+        customView = null
+        try {
+            customViewCallback?.onCustomViewHidden()
+        } catch (_: Exception) {
+            // Ignore.
+        }
+        customViewCallback = null
+    }
+
+    private fun createWebViewClient(popupHolder: PopupWindowHolder?): WebViewClient {
+        return object : WebViewClient() {
+            override fun shouldOverrideUrlLoading(
+                view: WebView?,
+                request: WebResourceRequest?
+            ): Boolean {
+                val url = request?.url ?: return true
+                val urlStr = url.toString()
+                if (urlStr == "about:blank" || urlStr.isEmpty()) {
+                    return false
+                }
+                recordOriginFromUrl(urlStr)
+                val scheme = url.scheme?.lowercase() ?: return true
+                return scheme != "https" && scheme != "http"
+            }
+
+            override fun onPageFinished(view: WebView?, url: String?) {
+                super.onPageFinished(view, url)
+                recordOriginFromUrl(url)
+                activeCookieManager().flush()
+                if (!usingMultiProfile && legacySessionReady) {
+                    saveCurrentLegacySession(accountId, CookieManager.getInstance())
+                }
+                if (popupHolder != null) {
+                    val host = try { Uri.parse(url).host } catch (_: Exception) { null }
+                    if (!host.isNullOrBlank() && popupHolder.titleView.text.isNullOrBlank()) {
+                        popupHolder.titleView.text = host
+                    }
+                } else {
+                    updateProgressBars(100)
+                    fadeOutLoadingOverlay()
+                }
+            }
+
+            override fun onReceivedError(
+                view: WebView?,
+                request: WebResourceRequest?,
+                error: WebResourceError?
+            ) {
+                super.onReceivedError(view, request, error)
+                if (popupHolder == null && request?.isForMainFrame == true) {
+                    val desc = error?.description?.toString() ?: tr("د اتصال تېروتنه", "Connection error")
+                    showLoadingState(
+                        title = tr("پاڼه خلاصه نه شوه", "Could not load page"),
+                        body = desc,
+                        showActions = true,
+                        progress = 0
+                    )
                 }
             }
         }
+    }
+
+    private fun openPopupWindow(): PopupWindowHolder {
+        val container = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutDirection = View.LAYOUT_DIRECTION_LTR
+            setBackgroundColor(Color.parseColor("#06090D"))
+            layoutParams = FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+            )
+        }
+
+        val header = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            layoutDirection = if (isEn()) View.LAYOUT_DIRECTION_LTR else View.LAYOUT_DIRECTION_RTL
+            setBackgroundColor(Color.parseColor("#0F1520"))
+            setPadding(dp(10), dp(6), dp(10), dp(6))
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                dp(50)
+            )
+        }
+
+        val titleView = TextView(this).apply {
+            text = tr("کړکۍ", "Window")
+            setTextColor(Color.WHITE)
+            textSize = 14f
+            typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                marginStart = dp(10)
+                marginEnd = dp(10)
+            }
+        }
+
+        val popupWebView = WebView(this)
+        val holder = PopupWindowHolder(container, popupWebView, titleView)
+
+        val backBtn = makeVectorButton(R.drawable.ic_arrow_back, tr("شاته", "Back")) {
+            if (popupWebView.canGoBack()) {
+                popupWebView.goBack()
+            } else {
+                closePopup(holder)
+            }
+        }.apply {
+            layoutParams = LinearLayout.LayoutParams(dp(34), dp(34))
+            setPadding(dp(7), dp(7), dp(7), dp(7))
+            if (!isEn()) rotation = 180f
+        }
+
+        val closeBtn = makeVectorButton(R.drawable.ic_close, tr("بندول", "Close")) {
+            closePopup(holder)
+        }.apply {
+            layoutParams = LinearLayout.LayoutParams(dp(34), dp(34))
+            setPadding(dp(7), dp(7), dp(7), dp(7))
+        }
+
+        header.addView(backBtn)
+        header.addView(titleView)
+        header.addView(closeBtn)
+
+        val divider = View(this).apply {
+            setBackgroundColor(Color.parseColor("#1FFFFFFF"))
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(1))
+        }
+
+        configureIsolatedWebView(popupWebView, isPopup = true)
+        popupWebView.webViewClient = createWebViewClient(holder)
+        popupWebView.webChromeClient = createChromeClient(holder)
+
+        container.addView(header)
+        container.addView(divider)
+        container.addView(
+            popupWebView,
+            LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                0,
+                1f
+            )
+        )
+
+        popupStack.add(holder)
+        rootContainer.addView(container)
+        popupWebView.requestFocus()
+        return holder
+    }
+
+    private fun closePopup(holder: PopupWindowHolder) {
+        if (!popupStack.remove(holder)) return
+        try {
+            holder.webView.stopLoading()
+            rootContainer.removeView(holder.container)
+            holder.webView.destroy()
+        } catch (_: Exception) {
+            // Ignore teardown errors.
+        }
+        activeCookieManager().flush()
+        persistLegacyCookiesIfNeeded()
+    }
+
+    private fun closeAllPopups() {
+        val copy = popupStack.toList()
+        for (holder in copy.asReversed()) {
+            closePopup(holder)
+        }
+    }
+
+    private fun mountIsolatedWebView() {
+        val webView = WebView(this)
+        configureIsolatedWebView(webView, isPopup = false)
+        webView.webViewClient = createWebViewClient(popupHolder = null)
+        webView.webChromeClient = createChromeClient(popupHolder = null)
 
         accountWebView = webView
         rootContainer.addView(
@@ -965,6 +1513,11 @@ class AccountWebActivity : AppCompatActivity() {
     }
 
     private fun persistLegacyCookiesIfNeeded() {
+        try {
+            activeCookieManager().flush()
+        } catch (_: Exception) {
+            // Ignore.
+        }
         if (!usingMultiProfile && legacySessionReady) {
             saveCurrentLegacySession(accountId, CookieManager.getInstance())
         }
@@ -976,6 +1529,8 @@ class AccountWebActivity : AppCompatActivity() {
     }
 
     private fun closeAndExit() {
+        closeAllPopups()
+        hideCustomView()
         persistLegacyCookiesIfNeeded()
         stopOrbitAnimation()
         tunnelManager.stopTunnel(accountId)
@@ -990,6 +1545,10 @@ class AccountWebActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
+        pendingFileCallback?.onReceiveValue(null)
+        pendingFileCallback = null
+        closeAllPopups()
+        hideCustomView()
         persistLegacyCookiesIfNeeded()
         stopOrbitAnimation()
         tunnelManager.stopTunnel(accountId)
