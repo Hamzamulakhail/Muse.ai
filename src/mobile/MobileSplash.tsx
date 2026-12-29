@@ -20,15 +20,15 @@ export function MobileSplash({
   useEffect(() => {
     const timer = window.setTimeout(() => {
       onDone();
-    }, 1850);
+    }, 750);
     return () => window.clearTimeout(timer);
   }, [onDone]);
 
   return (
     <motion.div
       initial={{ opacity: 1 }}
-      exit={{ opacity: 0, scale: 1.04, filter: 'blur(8px)' }}
-      transition={{ duration: 0.45, ease: [0.22, 1, 0.36, 1] }}
+      exit={{ opacity: 0, scale: 1.03 }}
+      transition={{ duration: 0.24, ease: [0.22, 1, 0.36, 1] }}
       className="absolute inset-0 z-50 flex flex-col items-center justify-center overflow-hidden bg-[#06080C]"
     >
       {/* Ambient radial lighting */}
@@ -117,7 +117,7 @@ export function MobileSplash({
         <motion.div
           initial={{ x: '-100%' }}
           animate={{ x: '0%' }}
-          transition={{ duration: 1.15, delay: 0.55, ease: [0.22, 1, 0.36, 1] }}
+          transition={{ duration: 0.55, delay: 0.15, ease: [0.22, 1, 0.36, 1] }}
           className="h-full w-full rounded-full bg-gradient-to-r from-sky-400 via-emerald-400 to-lime-300"
         />
       </motion.div>

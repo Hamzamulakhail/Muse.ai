@@ -26,6 +26,10 @@ export interface NativeTunnelEvent {
 
 interface MuseAndroidInterface {
   getAppVersion: () => string;
+  loadAppState?: () => string;
+  saveAppState?: (json: string) => void;
+  getWebViewInfo?: () => string;
+  openWebViewPlayStore?: () => void;
   hasWireGuardConfig: (accountId: string) => boolean;
   saveWireGuardConfig: (accountId: string, fileName: string, content: string) => string;
   deleteWireGuardConfig: (accountId: string) => void;
@@ -161,4 +165,49 @@ export function nativeDownloadUpdate(): void {
 export function nativeInstallDownloadedUpdate(): void {
   if (!isNativeAndroid()) return;
   window.MuseAndroid!.installDownloadedUpdate();
+}
+
+export interface NativeWebViewInfo {
+  major: number;
+  versionName: string;
+  packageName: string;
+  multiProfile: boolean;
+}
+
+export function nativeLoadAppState(): string | null {
+  if (!isNativeAndroid() || typeof window.MuseAndroid?.loadAppState !== 'function') return null;
+  try {
+    const raw = window.MuseAndroid.loadAppState();
+    return raw && raw.trim().length > 0 ? raw : null;
+  } catch {
+    return null;
+  }
+}
+
+export function nativeSaveAppState(json: string): void {
+  if (!isNativeAndroid() || typeof window.MuseAndroid?.saveAppState !== 'function') return;
+  try {
+    window.MuseAndroid.saveAppState(json);
+  } catch {
+    // Ignore bridge errors.
+  }
+}
+
+export function nativeGetWebViewInfo(): NativeWebViewInfo | null {
+  if (!isNativeAndroid() || typeof window.MuseAndroid?.getWebViewInfo !== 'function') return null;
+  try {
+    const raw = window.MuseAndroid.getWebViewInfo();
+    return JSON.parse(raw) as NativeWebViewInfo;
+  } catch {
+    return null;
+  }
+}
+
+export function nativeOpenWebViewPlayStore(): void {
+  if (!isNativeAndroid() || typeof window.MuseAndroid?.openWebViewPlayStore !== 'function') return;
+  try {
+    window.MuseAndroid.openWebViewPlayStore();
+  } catch {
+    // Ignore bridge errors.
+  }
 }

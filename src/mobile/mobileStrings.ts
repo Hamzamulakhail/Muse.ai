@@ -106,6 +106,9 @@ export interface MobileStrings {
   privacyTitle: string;
   privacyItems: string[];
   switchToDesktopPreview: string;
+  webViewOutdatedTitle: string;
+  webViewOutdatedBody: (major: number) => string;
+  webViewUpdateBtn: string;
   poweredBy: string;
 
   createAccountTitle: string;
@@ -262,6 +265,10 @@ const ps: MobileStrings = {
     'پټنومونه په ساده بڼه نه خوندي کېږي',
   ],
   switchToDesktopPreview: 'د کمپیوټر مخکتنه',
+  webViewOutdatedTitle: 'د موبایل براوزر انجن زوړ دی',
+  webViewOutdatedBody: (major) =>
+    `دا موبایل زوړ System WebView (${major}) لري؛ همدا د سایډبار، رنګونو او سرعت ستونزه جوړوي. له Google Play څخه یې اپډیټ کړئ.`,
+  webViewUpdateBtn: 'اپډیټ کړئ',
   poweredBy: 'Powered By Rafiullah Mulakhail',
 
   createAccountTitle: 'نوی حساب',
@@ -419,6 +426,10 @@ const en: MobileStrings = {
     'No plaintext password storage',
   ],
   switchToDesktopPreview: 'Desktop preview',
+  webViewOutdatedTitle: 'Outdated browser engine',
+  webViewOutdatedBody: (major) =>
+    `This phone uses an old System WebView (${major}), which causes broken sidebars, colors, and slow loading. Update it from Google Play.`,
+  webViewUpdateBtn: 'Update',
   poweredBy: 'Powered By Rafiullah Mulakhail',
 
   createAccountTitle: 'New Account',

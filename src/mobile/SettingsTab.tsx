@@ -17,7 +17,9 @@ import {
   isNativeAndroid,
   nativeCheckForUpdates,
   nativeDownloadUpdate,
+  nativeGetWebViewInfo,
   nativeInstallDownloadedUpdate,
+  nativeOpenWebViewPlayStore,
   type NativeUpdateEvent,
 } from './nativeBridge';
 
@@ -46,6 +48,8 @@ export function SettingsTab({
   const dir = getMobileDir(language);
   const isNative = isNativeAndroid();
   const [previewChecked, setPreviewChecked] = useState(false);
+  const webViewInfo = isNative ? nativeGetWebViewInfo() : null;
+  const isOutdatedWebView = Boolean(webViewInfo && webViewInfo.major > 0 && webViewInfo.major < 115);
 
   const handleCheck = () => {
     if (isNative) {
@@ -182,6 +186,27 @@ export function SettingsTab({
           {statusText}
         </p>
       </section>
+
+      {isOutdatedWebView && webViewInfo && (
+        <section className="rounded-[24px] border border-amber-400/35 bg-amber-500/10 p-4">
+          <div className="flex items-center justify-between gap-3">
+            <div className="min-w-0 flex-1">
+              <p className="text-[13.5px] font-semibold text-amber-200">{t.webViewOutdatedTitle}</p>
+              <p className="mt-1 text-[12px] leading-relaxed text-amber-100/80">
+                {t.webViewOutdatedBody(webViewInfo.major)}
+              </p>
+            </div>
+            <motion.button
+              type="button"
+              whileTap={{ scale: 0.94 }}
+              onClick={nativeOpenWebViewPlayStore}
+              className="shrink-0 rounded-full bg-amber-300 px-3.5 py-2 text-[12px] font-bold text-[#140e02]"
+            >
+              {t.webViewUpdateBtn}
+            </motion.button>
+          </div>
+        </section>
+      )}
 
       {/* Utility actions */}
       <section className="flex flex-col gap-2 rounded-[24px] border border-white/10 bg-[#10151E] p-3">

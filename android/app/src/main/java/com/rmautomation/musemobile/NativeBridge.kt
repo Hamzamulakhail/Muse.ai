@@ -116,6 +116,78 @@ class NativeBridge(
     }
 
     @JavascriptInterface
+    fun loadAppState(): String {
+        return try {
+            val prefs = activity.getSharedPreferences(STATE_PREFS, android.content.Context.MODE_PRIVATE)
+            prefs.getString(STATE_KEY, "") ?: ""
+        } catch (_: Exception) {
+            ""
+        }
+    }
+
+    @JavascriptInterface
+    fun saveAppState(json: String) {
+        if (json.isBlank() || json.length > 512_000) return
+        try {
+            val prefs = activity.getSharedPreferences(STATE_PREFS, android.content.Context.MODE_PRIVATE)
+            // Synchronous commit guarantees newly created accounts survive immediate kills or reboots.
+            prefs.edit().putString(STATE_KEY, json).commit()
+        } catch (_: Exception) {
+            // Ignore write errors.
+        }
+    }
+
+    @JavascriptInterface
+    fun getWebViewInfo(): String {
+        return try {
+            val pkg = androidx.webkit.WebViewCompat.getCurrentWebViewPackage(activity)
+            val versionName = pkg?.versionName ?: ""
+            val major = Regex("^(\\d+)").find(versionName)?.groupValues?.getOrNull(1)?.toIntOrNull() ?: 0
+            val multiProfile = WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)
+            JSONObject()
+                .put("major", major)
+                .put("versionName", versionName)
+                .put("packageName", pkg?.packageName ?: "com.google.android.webview")
+                .put("multiProfile", multiProfile)
+                .toString()
+        } catch (_: Exception) {
+            JSONObject()
+                .put("major", 0)
+                .put("versionName", "")
+                .put("packageName", "com.google.android.webview")
+                .put("multiProfile", false)
+                .toString()
+        }
+    }
+
+    @JavascriptInterface
+    fun openWebViewPlayStore() {
+        activity.runOnUiThread {
+            val pkgName = try {
+                androidx.webkit.WebViewCompat.getCurrentWebViewPackage(activity)?.packageName
+                    ?: "com.google.android.webview"
+            } catch (_: Exception) {
+                "com.google.android.webview"
+            }
+            val marketUri = android.net.Uri.parse("market://details?id=$pkgName")
+            val webUri = android.net.Uri.parse("https://play.google.com/store/apps/details?id=$pkgName")
+            try {
+                activity.startActivity(
+                    Intent(Intent.ACTION_VIEW, marketUri).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                )
+            } catch (_: Exception) {
+                try {
+                    activity.startActivity(
+                        Intent(Intent.ACTION_VIEW, webUri).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    )
+                } catch (_: Exception) {
+                    // Ignore if no browser/store is installed.
+                }
+            }
+        }
+    }
+
+    @JavascriptInterface
     fun deleteAccountData(accountId: String) {
         tunnelManager.stopTunnel(accountId)
         val wasLastLegacy = vault.getLastLegacyAccountId() == accountId
@@ -128,7 +200,25 @@ class NativeBridge(
                     } else if (wasLastLegacy) {
                         android.webkit.CookieManager.getInstance().removeAllCookies(null)
                         android.webkit.CookieManager.getInstance().flush()
-                        android.webkit.WebStorage.getInstance().deleteAllData()
+                        // NEVER call WebStorage.deleteAllData() globally — that wipes appassets.androidplatform.net!
+                        val storage = android.webkit.WebStorage.getInstance()
+                        listOf(
+                            "https://muse.ai",
+                            "https://www.muse.ai",
+                            "https://accounts.google.com",
+                            "https://google.com",
+                            "https://facebook.com",
+                            "https://www.facebook.com",
+                            "https://m.facebook.com",
+                            "https://auth.meta.com",
+                            "https://www.meta.com"
+                        ).forEach { origin ->
+                            try {
+                                storage.deleteOrigin(origin)
+                            } catch (_: Exception) {
+                                // Ignore missing origin.
+                            }
+                        }
                     }
                 } catch (_: Exception) {
                     // Ignore if profile doesn't exist yet.
@@ -152,5 +242,10 @@ class NativeBridge(
         activity.runOnUiThread {
             updater.installDownloadedUpdate()
         }
+    }
+
+    companion object {
+        private const val STATE_PREFS = "muse_mobile_state_prefs"
+        private const val STATE_KEY = "app_state_v2"
     }
 }

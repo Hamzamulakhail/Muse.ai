@@ -150,6 +150,7 @@ class AccountWebActivity : AppCompatActivity() {
     private var legacySessionReady: Boolean = false
     private var desktopMode: Boolean = false
     private var defaultUserAgent: String = ""
+    private var chromiumMajor: Int = 0
 
     private val visitedOrigins: MutableSet<String> = Collections.synchronizedSet(
         LinkedHashSet<String>().apply {
@@ -699,7 +700,7 @@ class AccountWebActivity : AppCompatActivity() {
         stopOrbitAnimation()
         loadingOverlay.animate()
             .alpha(0f)
-            .setDuration(260)
+            .setDuration(160)
             .withEndAction {
                 loadingOverlay.visibility = View.GONE
                 loadingOverlay.alpha = 1f
@@ -836,7 +837,42 @@ class AccountWebActivity : AppCompatActivity() {
      * Guarantees every account opens inside its own isolated cookie & storage state,
      * even on older Android WebViews where MULTI_PROFILE is unavailable.
      */
+    private fun wipeExternalOriginsOnly() {
+        val storage = WebStorage.getInstance()
+        val origins = LinkedHashSet<String>(visitedOrigins).apply {
+            add("https://muse.ai")
+            add("https://www.muse.ai")
+            add("https://accounts.google.com")
+            add("https://google.com")
+            add("https://facebook.com")
+            add("https://www.facebook.com")
+            add("https://m.facebook.com")
+            add("https://auth.meta.com")
+            add("https://www.meta.com")
+        }
+        for (origin in origins) {
+            // NEVER touch appassets.androidplatform.net — that belongs to the launcher UI.
+            if (origin.contains("appassets.androidplatform.net")) continue
+            try {
+                storage.deleteOrigin(origin)
+            } catch (_: Exception) {
+                // Ignore missing origins.
+            }
+        }
+    }
+
     private fun prepareIsolatedSessionThenMount() {
+        if (chromiumMajor == 0) {
+            chromiumMajor = try {
+                val pkg = WebViewCompat.getCurrentWebViewPackage(this)
+                val ver = pkg?.versionName ?: ""
+                Regex("^(\\d+)").find(ver)?.groupValues?.getOrNull(1)?.toIntOrNull()
+                    ?: Regex("Chrome/(\\d+)").find(defaultUserAgent)?.groupValues?.getOrNull(1)?.toIntOrNull()
+                    ?: 0
+            } catch (_: Exception) {
+                0
+            }
+        }
         if (usingMultiProfile) {
             mountIsolatedWebView()
             return
@@ -848,7 +884,7 @@ class AccountWebActivity : AppCompatActivity() {
             saveCurrentLegacySession(previousId, cm)
             cm.removeAllCookies {
                 cm.flush()
-                WebStorage.getInstance().deleteAllData()
+                wipeExternalOriginsOnly()
                 restoreLegacySessionForCurrentAccount(cm) {
                     vault.setLastLegacyAccountId(accountId)
                     legacySessionReady = true
@@ -858,7 +894,7 @@ class AccountWebActivity : AppCompatActivity() {
         } else if (previousId == null) {
             cm.removeAllCookies {
                 cm.flush()
-                WebStorage.getInstance().deleteAllData()
+                wipeExternalOriginsOnly()
                 restoreLegacySessionForCurrentAccount(cm) {
                     vault.setLastLegacyAccountId(accountId)
                     legacySessionReady = true
@@ -1034,7 +1070,6 @@ class AccountWebActivity : AppCompatActivity() {
             profile.cookieManager.setAcceptCookie(true)
             profile.cookieManager.setAcceptThirdPartyCookies(webView, true)
         } else {
-            if (!isPopup) webView.clearCache(true)
             val cm = CookieManager.getInstance()
             cm.setAcceptCookie(true)
             cm.setAcceptThirdPartyCookies(webView, true)
@@ -1101,7 +1136,7 @@ class AccountWebActivity : AppCompatActivity() {
                 if (popupHolder == null) {
                     val mapped = if (tunnelEnabled) 45 + ((newProgress * 55) / 100) else newProgress
                     updateProgressBars(mapped)
-                    if (newProgress >= 85) {
+                    if (newProgress >= 60) {
                         fadeOutLoadingOverlay()
                     }
                 }
@@ -1314,12 +1349,28 @@ class AccountWebActivity : AppCompatActivity() {
                 return scheme != "https" && scheme != "http"
             }
 
+            override fun onPageCommitVisible(view: WebView?, url: String?) {
+                super.onPageCommitVisible(view, url)
+                if (popupHolder == null) {
+                    updateProgressBars(78)
+                    fadeOutLoadingOverlay()
+                }
+                if (chromiumMajor in 1..107 && view != null) {
+                    view.evaluateJavascript(
+                        "(function(){if(document.getElementById('muse-old-wv-fix'))return;var s=document.createElement('style');s.id='muse-old-wv-fix';s.textContent='html,body,#root,#__next{min-height:100vh!important;height:100%!important;}[class*=\"h-dvh\"],[class*=\"min-h-dvh\"],[class*=\"h-svh\"]{min-height:100vh!important;height:100vh!important;}';(document.head||document.documentElement).appendChild(s);})();",
+                        null
+                    )
+                }
+            }
+
             override fun onPageFinished(view: WebView?, url: String?) {
                 super.onPageFinished(view, url)
                 recordOriginFromUrl(url)
-                activeCookieManager().flush()
-                if (!usingMultiProfile && legacySessionReady) {
-                    saveCurrentLegacySession(accountId, CookieManager.getInstance())
+                if (chromiumMajor in 1..107 && view != null) {
+                    view.evaluateJavascript(
+                        "(function(){if(document.getElementById('muse-old-wv-fix'))return;var s=document.createElement('style');s.id='muse-old-wv-fix';s.textContent='html,body,#root,#__next{min-height:100vh!important;height:100%!important;}[class*=\"h-dvh\"],[class*=\"min-h-dvh\"],[class*=\"h-svh\"]{min-height:100vh!important;height:100vh!important;}';(document.head||document.documentElement).appendChild(s);})();",
+                        null
+                    )
                 }
                 if (popupHolder != null) {
                     val host = try { Uri.parse(url).host } catch (_: Exception) { null }
@@ -1329,6 +1380,19 @@ class AccountWebActivity : AppCompatActivity() {
                 } else {
                     updateProgressBars(100)
                     fadeOutLoadingOverlay()
+                }
+                val cmSnapshot = try { activeCookieManager() } catch (_: Exception) { null }
+                val shouldSaveLegacy = !usingMultiProfile && legacySessionReady
+                val currentId = accountId
+                worker.execute {
+                    try {
+                        cmSnapshot?.flush()
+                        if (shouldSaveLegacy && cmSnapshot != null) {
+                            saveCurrentLegacySession(currentId, cmSnapshot)
+                        }
+                    } catch (_: Exception) {
+                        // Ignore background flush errors.
+                    }
                 }
             }
 

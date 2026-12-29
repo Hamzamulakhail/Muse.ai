@@ -20,7 +20,9 @@ import {
   nativeCloseAccountWorkspace,
   nativeDeleteAccountData,
   nativeDeleteWireGuardConfig,
+  nativeLoadAppState,
   nativeOpenAccountWorkspace,
+  nativeSaveAppState,
   nativeSaveSshPassword,
   nativeSaveWireGuardConfig,
   nativeStopAllTunnels,
@@ -52,7 +54,9 @@ function validateWgText(raw: string): boolean {
 
 function loadMobileState(): StoredMobileData {
   try {
-    const raw = window.localStorage.getItem(MOBILE_STORAGE_KEY);
+    const nativeRaw = nativeLoadAppState();
+    const localRaw = window.localStorage.getItem(MOBILE_STORAGE_KEY);
+    const raw = nativeRaw ?? localRaw;
     if (!raw) {
       const now = new Date().toISOString();
       return {
@@ -105,19 +109,30 @@ function loadMobileState(): StoredMobileData {
     }
     const parsed = JSON.parse(raw) as Partial<StoredMobileData>;
     const accounts = Array.isArray(parsed.accounts) ? parsed.accounts : [];
-    return {
+    const hydrated: StoredMobileData = {
       accounts,
       activeAccountId: parsed.activeAccountId ?? accounts[0]?.id ?? null,
       language: parsed.language === 'en' ? 'en' : 'ps',
     };
+    // One-time migration: lock existing localStorage accounts into durable native SharedPreferences.
+    if (!nativeRaw && localRaw) {
+      nativeSaveAppState(JSON.stringify(hydrated));
+    }
+    return hydrated;
   } catch {
     return { accounts: [], activeAccountId: null, language: 'ps' };
   }
 }
 
 function saveMobileState(state: StoredMobileData): void {
+  const serialized = JSON.stringify(state);
   try {
-    window.localStorage.setItem(MOBILE_STORAGE_KEY, JSON.stringify(state));
+    nativeSaveAppState(serialized);
+  } catch {
+    // Ignore native write errors.
+  }
+  try {
+    window.localStorage.setItem(MOBILE_STORAGE_KEY, serialized);
   } catch {
     // Ignore storage quota issues.
   }
@@ -135,7 +150,7 @@ export default function MobileApp({ onSwitchDesktop }: { onSwitchDesktop?: () =>
     { mode: 'create' } | { mode: 'edit'; account: MobileAccount } | null
   >(null);
   const [updateEvent, setUpdateEvent] = useState<NativeUpdateEvent>({ status: 'idle' });
-  const appVersion = getNativeAppVersion('1.3.3');
+  const appVersion = getNativeAppVersion('1.3.4');
   const isNative = isNativeAndroid();
 
   const dir = getMobileDir(store.language);
