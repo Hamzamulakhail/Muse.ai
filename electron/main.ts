@@ -14,8 +14,9 @@ import path from 'path';
 import {
   clampSidebarWidth,
   getPartitionName,
-  MUSE_HOME_URL,
+  getPlatformHomeUrl,
   SIDEBAR_WIDTH,
+  TIKTOK_UPLOAD_URL,
   TOPBAR_HEIGHT,
   type AccountViewState,
   type AppSnapshot,
@@ -79,10 +80,11 @@ function isAllowedNavigationUrl(rawUrl: string): boolean {
 }
 
 function getWindowTitle(language: 'ps' | 'en'): string {
-  return language === 'en' ? 'Muse Multiple Accounts' : 'Muse Multiple Accounts — میوز حسابونه';
+  return language === 'en' ? 'RM Multi Accounts' : 'RM Multi Accounts — جلا حسابونه';
 }
 
 function getDefaultViewState(accountId: string): AccountViewState {
+  const account = accountStore?.getAccount(accountId);
   return {
     accountId,
     isOpen: false,
@@ -90,7 +92,7 @@ function getDefaultViewState(accountId: string): AccountViewState {
     canGoBack: false,
     canGoForward: false,
     title: '',
-    url: MUSE_HOME_URL,
+    url: getPlatformHomeUrl(account?.platform),
     error: null,
     wgStatus: 'off',
     wgError: null,
@@ -381,7 +383,7 @@ async function openAccountView(accountId: string): Promise<void> {
             autoHideMenuBar: true,
             parent: mainWindow ?? undefined,
             backgroundColor: '#0F1419',
-            title: 'Muse Multiple Accounts',
+            title: 'RM Multi Accounts',
             webPreferences: {
               partition,
               contextIsolation: true,
@@ -464,7 +466,7 @@ async function openAccountView(accountId: string): Promise<void> {
   view.setBounds(computeViewBounds());
   view.setVisible(!overlayOpen && accountStore.getData().activeAccountId === accountId);
 
-  void wc.loadURL(MUSE_HOME_URL);
+  void wc.loadURL(getPlatformHomeUrl(account.platform));
 }
 
 /**
@@ -611,6 +613,7 @@ function registerIpcHandlers(): void {
       input?.color,
       input?.proxyUrl,
       input?.wgEnabled,
+      input?.platform,
     );
     await configureSessionSecurity(
       account.id,
@@ -892,9 +895,21 @@ function registerIpcHandlers(): void {
     if (!isValidAccountId(id)) return;
     const view = accountViews.get(id);
     if (view && !view.webContents.isDestroyed()) {
+      const account = accountStore?.getAccount(id);
       const state = getViewState(id);
       state.error = null;
-      void view.webContents.loadURL(MUSE_HOME_URL);
+      void view.webContents.loadURL(getPlatformHomeUrl(account?.platform));
+    }
+  });
+
+  ipcMain.handle('muse:view-upload', (event, id: unknown) => {
+    assertAuthorizedSender(event);
+    if (!isValidAccountId(id)) return;
+    const view = accountViews.get(id);
+    if (view && !view.webContents.isDestroyed()) {
+      const state = getViewState(id);
+      state.error = null;
+      void view.webContents.loadURL(TIKTOK_UPLOAD_URL);
     }
   });
 
@@ -902,8 +917,10 @@ function registerIpcHandlers(): void {
     assertAuthorizedSender(event);
     if (!isValidAccountId(id)) return;
     const view = accountViews.get(id);
+    const account = accountStore?.getAccount(id);
+    const fallbackUrl = getPlatformHomeUrl(account?.platform);
     const targetUrl =
-      view && !view.webContents.isDestroyed() ? view.webContents.getURL() || MUSE_HOME_URL : MUSE_HOME_URL;
+      view && !view.webContents.isDestroyed() ? view.webContents.getURL() || fallbackUrl : fallbackUrl;
     if (isSafeHttpUrl(targetUrl)) {
       await shell.openExternal(targetUrl);
     }

@@ -4,6 +4,7 @@ import path from 'path';
 import {
   ACCOUNT_COLORS,
   clampSidebarWidth,
+  normalizePlatform,
   SIDEBAR_WIDTH,
   type Account,
   type AppLanguage,
@@ -145,12 +146,15 @@ export class AccountStore {
             ? entry.wgConfigName.trim().slice(0, 80)
             : undefined;
 
+        const platform = normalizePlatform(entry.platform);
+
         seenIds.add(entry.id);
         const nowIso = new Date().toISOString();
         accounts.push({
           id: entry.id,
           name: sanitizeAccountName(entry.name),
           color: sanitizeColor(entry.color, accounts.length),
+          ...(platform === 'tiktok' ? { platform } : {}),
           ...(proxyUrl ? { proxyUrl } : {}),
           ...(wgEnabled ? { wgEnabled } : {}),
           ...(wgHasConfig ? { wgHasConfig } : {}),
@@ -212,16 +216,19 @@ export class AccountStore {
     colorInput?: unknown,
     proxyInput?: unknown,
     wgEnabledInput?: unknown,
+    platformInput?: unknown,
   ): Account {
     const name = sanitizeAccountName(nameInput);
     const color = sanitizeColor(colorInput, this.data.accounts.length);
     const proxyUrl = sanitizeProxyUrl(proxyInput);
     const wgEnabled = Boolean(wgEnabledInput);
+    const platform = normalizePlatform(platformInput);
     const now = new Date().toISOString();
     const account: Account = {
       id: crypto.randomUUID(),
       name,
       color,
+      ...(platform === 'tiktok' ? { platform } : {}),
       ...(proxyUrl ? { proxyUrl } : {}),
       ...(wgEnabled ? { wgEnabled } : {}),
       createdAt: now,

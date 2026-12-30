@@ -5,6 +5,11 @@ export interface MobileStrings {
   appName: string;
   subtitle: string;
 
+  platformMuse: string;
+  platformTikTok: string;
+  platformLabel: string;
+  uploadVideo: string;
+
   navHome: string;
   navAccounts: string;
   navShield: string;
@@ -144,8 +149,13 @@ export interface MobileStrings {
 }
 
 const ps: MobileStrings = {
-  appName: 'Muse Multiple Accounts',
+  appName: 'RM Multi Accounts',
   subtitle: 'د جلا ناستو خوندي موبایل مدیر',
+
+  platformMuse: 'میوز',
+  platformTikTok: 'ټیک ټاک',
+  platformLabel: 'پلاتفارم',
+  uploadVideo: 'ویډیو اپلوډ',
 
   navHome: 'کور',
   navAccounts: 'حسابونه',
@@ -294,7 +304,7 @@ const ps: MobileStrings = {
   workspaceErrorTitle: 'د خوندیتوب لپاره بند شو',
   workspacePreviewBadge: 'د موبایل مخکتنه',
   workspacePreviewNote:
-    'په اصلي موبایل اپلیکیشن کې دا اکونټ په خپل جلا پروفایل کې مستقیم muse.ai خلاصوي.',
+    'په اصلي موبایل اپلیکیشن کې دا اکونټ په خپل جلا پروفایل کې خلاصېږي.',
   labelUrl: 'پته',
   labelProfile: 'پروفایل',
   verifiedLabel: 'تایید شوی',
@@ -305,8 +315,13 @@ const ps: MobileStrings = {
 };
 
 const en: MobileStrings = {
-  appName: 'Muse Multiple Accounts',
+  appName: 'RM Multi Accounts',
   subtitle: 'Isolated multi-account manager',
+
+  platformMuse: 'Muse',
+  platformTikTok: 'TikTok',
+  platformLabel: 'Platform',
+  uploadVideo: 'Upload video',
 
   navHome: 'Home',
   navAccounts: 'Accounts',

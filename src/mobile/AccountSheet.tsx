@@ -1,8 +1,13 @@
 import { AnimatePresence, motion } from 'framer-motion';
 import { Check, Shield, Trash2, X } from 'lucide-react';
 import { useRef, useState, type FormEvent } from 'react';
-import { ACCOUNT_COLORS, type AppLanguage } from '../types/account';
-import { GlassSwitch } from './MobilePrimitives';
+import {
+  ACCOUNT_COLORS,
+  normalizePlatform,
+  type AccountPlatform,
+  type AppLanguage,
+} from '../types/account';
+import { GlassSwitch, LiquidSegmentedControl } from './MobilePrimitives';
 import { getMobileDir, getMobileStrings } from './mobileStrings';
 import type { MobileAccount, MobileTunnelConfig } from './mobileTypes';
 import { TunnelConfigFields } from './TunnelConfigFields';
@@ -11,11 +16,13 @@ interface AccountSheetProps {
   open: boolean;
   language: AppLanguage;
   mode: 'create' | 'edit';
+  defaultPlatform?: AccountPlatform;
   account?: MobileAccount;
   onClose: () => void;
   onSave: (payload: {
     name: string;
     color: string;
+    platform: AccountPlatform;
     tunnel: Partial<MobileTunnelConfig>;
     passwordDraft?: string;
   }) => void;
@@ -32,6 +39,7 @@ export function AccountSheet({
   open,
   language,
   mode,
+  defaultPlatform = 'muse',
   account,
   onClose,
   onSave,
@@ -45,6 +53,9 @@ export function AccountSheet({
 
   const [name, setName] = useState(account?.name ?? '');
   const [color, setColor] = useState<string>(account?.color ?? ACCOUNT_COLORS[0]);
+  const [platform, setPlatform] = useState<AccountPlatform>(
+    account ? normalizePlatform(account.platform) : defaultPlatform,
+  );
   const [tunnelDraft, setTunnelDraft] = useState<MobileTunnelConfig>(
     account?.tunnel ?? {
       mode: 'wireguard',
@@ -75,6 +86,7 @@ export function AccountSheet({
     onSave({
       name: trimmed.slice(0, 60),
       color,
+      platform,
       tunnel: {
         mode: mergedTunnel.mode,
         enabled: mergedTunnel.enabled,
@@ -187,6 +199,30 @@ export function AccountSheet({
                   onChange={(e) => void handleFileChange(e)}
                   className="hidden"
                 />
+
+                {mode === 'create' ? (
+                  <div className="flex flex-col gap-1.5">
+                    <span className="text-[12.5px] font-medium text-white/65">
+                      {t.platformLabel}
+                    </span>
+                    <LiquidSegmentedControl<AccountPlatform>
+                      layoutId="sheet-platform-pill"
+                      value={platform}
+                      onChange={setPlatform}
+                      options={[
+                        { value: 'muse', label: t.platformMuse },
+                        { value: 'tiktok', label: t.platformTikTok },
+                      ]}
+                    />
+                  </div>
+                ) : (
+                  <div className="flex items-center justify-between rounded-2xl border border-white/10 bg-black/25 px-3.5 py-2.5 text-[12.5px]">
+                    <span className="text-white/55">{t.platformLabel}</span>
+                    <span className="font-semibold text-white">
+                      {platform === 'tiktok' ? t.platformTikTok : t.platformMuse}
+                    </span>
+                  </div>
+                )}
 
                 <div className="flex flex-col gap-1.5">
                   <label className="text-[12.5px] font-medium text-white/65">{t.nameLabel}</label>

@@ -1,7 +1,12 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { Check, ChevronDown, FileKey2, Shield, Trash2, Upload, X } from 'lucide-react';
 import { getStrings, getTextDir } from '../lib/i18n';
-import { ACCOUNT_COLORS, type AppLanguage } from '../types/account';
+import {
+  ACCOUNT_COLORS,
+  normalizePlatform,
+  type AccountPlatform,
+  type AppLanguage,
+} from '../types/account';
 
 interface AccountModalProps {
   language: AppLanguage;
@@ -9,6 +14,7 @@ interface AccountModalProps {
   accountId?: string;
   initialName?: string;
   initialColor?: string;
+  initialPlatform?: AccountPlatform;
   initialProxyUrl?: string;
   initialWgEnabled?: boolean;
   wgConfigName?: string;
@@ -20,6 +26,7 @@ interface AccountModalProps {
     color: string,
     proxyUrl: string,
     wgEnabled: boolean,
+    platform: AccountPlatform,
   ) => Promise<void>;
   onClose: () => void;
 }
@@ -31,6 +38,7 @@ export function AccountModal({
   mode,
   initialName = '',
   initialColor = ACCOUNT_COLORS[0],
+  initialPlatform = 'muse',
   initialProxyUrl = '',
   initialWgEnabled = false,
   wgConfigName,
@@ -45,6 +53,7 @@ export function AccountModal({
 
   const [name, setName] = useState(initialName);
   const [color, setColor] = useState(initialColor);
+  const [platform, setPlatform] = useState<AccountPlatform>(normalizePlatform(initialPlatform));
   const [proxyUrl, setProxyUrl] = useState(initialProxyUrl);
   const [wgEnabled, setWgEnabled] = useState(initialWgEnabled);
   const [currentWgName, setCurrentWgName] = useState<string | undefined>(wgConfigName);
@@ -139,7 +148,7 @@ export function AccountModal({
     setError(null);
     setSubmitting(true);
     try {
-      await onSubmit(trimmed, color, trimmedProxy, wgEnabled);
+      await onSubmit(trimmed, color, trimmedProxy, wgEnabled, platform);
       onClose();
     } catch (err) {
       setError(err instanceof Error ? err.message : t.genericError);
@@ -179,6 +188,45 @@ export function AccountModal({
         </div>
 
         <form onSubmit={handleSubmit} className="flex flex-col gap-5">
+          {mode === 'create' ? (
+            <div className="flex flex-col gap-2">
+              <span className="text-[13px] font-medium text-ink-secondary">{t.platformLabel}</span>
+              <div className="grid grid-cols-2 gap-1.5 rounded-lg border border-border-subtle bg-canvas p-1">
+                <button
+                  type="button"
+                  onClick={() => setPlatform('muse')}
+                  aria-pressed={platform === 'muse'}
+                  className={`h-8 rounded-md text-[12.5px] font-medium transition-colors ${
+                    platform === 'muse'
+                      ? 'bg-accent text-white font-semibold'
+                      : 'text-ink-muted hover:text-ink-primary'
+                  }`}
+                >
+                  {t.platformMuse}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setPlatform('tiktok')}
+                  aria-pressed={platform === 'tiktok'}
+                  className={`h-8 rounded-md text-[12.5px] font-medium transition-colors ${
+                    platform === 'tiktok'
+                      ? 'bg-accent text-white font-semibold'
+                      : 'text-ink-muted hover:text-ink-primary'
+                  }`}
+                >
+                  {t.platformTikTok}
+                </button>
+              </div>
+            </div>
+          ) : (
+            <div className="flex items-center justify-between rounded-lg border border-border-subtle bg-canvas px-3 py-2 text-[12.5px]">
+              <span className="text-ink-muted">{t.platformLabel}</span>
+              <span className="font-semibold text-ink-primary">
+                {platform === 'tiktok' ? t.platformTikTok : t.platformMuse}
+              </span>
+            </div>
+          )}
+
           {/* Account name */}
           <div className="flex flex-col gap-2">
             <label

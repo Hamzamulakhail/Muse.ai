@@ -11,7 +11,7 @@ import {
   ShieldAlert,
   ShieldCheck,
 } from 'lucide-react';
-import { getPartitionName, MUSE_HOME_URL, type AppLanguage } from '../types/account';
+import { getPartitionName, getPlatformHomeUrl, type AppLanguage } from '../types/account';
 import { MobileBrandLogo } from './MobilePrimitives';
 import { getMobileDir, getMobileStrings } from './mobileStrings';
 import {
@@ -165,7 +165,7 @@ export function WorkspaceOverlay({
                   <div className="flex items-center justify-between gap-2">
                     <dt className="text-white/45">{t.labelUrl}</dt>
                     <dd dir="ltr" className="font-mono text-white/85">
-                      {MUSE_HOME_URL}
+                      {getPlatformHomeUrl(account.platform)}
                     </dd>
                   </div>
                   <div className="flex items-center justify-between gap-2">

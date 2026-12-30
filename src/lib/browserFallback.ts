@@ -1,7 +1,8 @@
 import {
   ACCOUNT_COLORS,
   clampSidebarWidth,
-  MUSE_HOME_URL,
+  getPlatformHomeUrl,
+  normalizePlatform,
   SIDEBAR_WIDTH,
   type Account,
   type AccountViewState,
@@ -94,19 +95,20 @@ export function createBrowserPreviewAPI(): MuseManagerAPI {
   let state = loadStorage();
   const openIds = new Set<string>();
   const listeners = new Set<(snapshot: AppSnapshot) => void>();
-  let updateState: UpdateState = { status: 'unavailable', currentVersion: '1.3.0' };
+  let updateState: UpdateState = { status: 'unavailable', currentVersion: '1.4.0' };
 
   const buildSnapshot = (): AppSnapshot => {
     const viewStates: Record<string, AccountViewState> = {};
     for (const acc of state.accounts) {
+      const platform = normalizePlatform(acc.platform);
       viewStates[acc.id] = {
         accountId: acc.id,
         isOpen: openIds.has(acc.id),
         isLoading: false,
         canGoBack: false,
         canGoForward: false,
-        title: 'Muse',
-        url: MUSE_HOME_URL,
+        title: platform === 'tiktok' ? 'TikTok' : 'Muse',
+        url: getPlatformHomeUrl(platform),
         error: null,
         wgStatus: openIds.has(acc.id) && acc.wgEnabled ? 'connected' : 'off',
         wgError: null,
@@ -121,7 +123,7 @@ export function createBrowserPreviewAPI(): MuseManagerAPI {
       viewStates,
       updateState: { ...updateState },
       isElectron: false,
-      appVersion: '1.3.0',
+      appVersion: '1.4.0',
     };
   };
 
@@ -140,10 +142,12 @@ export function createBrowserPreviewAPI(): MuseManagerAPI {
       if (!name) throw new Error('Please enter an account name.');
       const proxyUrl = sanitizePreviewProxy(input.proxyUrl);
       const now = new Date().toISOString();
+      const platform = normalizePlatform(input.platform);
       const account: Account = {
         id: generateId(),
         name: name.slice(0, 60),
         color: input.color ?? ACCOUNT_COLORS[state.accounts.length % ACCOUNT_COLORS.length],
+        ...(platform === 'tiktok' ? { platform } : {}),
         ...(proxyUrl ? { proxyUrl } : {}),
         ...(input.wgEnabled ? { wgEnabled: true } : {}),
         createdAt: now,
@@ -309,10 +313,11 @@ export function createBrowserPreviewAPI(): MuseManagerAPI {
     goForward: async () => {},
     reload: async () => {},
     goHome: async () => {},
+    openUpload: async () => {},
     openExternal: async () => {},
 
     checkForUpdates: async () => {
-      updateState = { status: 'unavailable', currentVersion: '1.3.0' };
+      updateState = { status: 'unavailable', currentVersion: '1.4.0' };
       emit();
       return updateState;
     },

@@ -17,13 +17,22 @@ import {
   X,
 } from 'lucide-react';
 import { getStrings, getTextDir } from '../lib/i18n';
-import type { Account, AccountViewState, AppLanguage, UpdateState } from '../types/account';
+import {
+  normalizePlatform,
+  type Account,
+  type AccountPlatform,
+  type AccountViewState,
+  type AppLanguage,
+  type UpdateState,
+} from '../types/account';
 import { BrandMark } from './BrandMark';
 
 interface AccountSidebarProps {
   language: AppLanguage;
   width: number;
   accounts: Account[];
+  platformTab: AccountPlatform;
+  onPlatformChange: (platform: AccountPlatform) => void;
   activeAccountId: string | null;
   viewStates: Record<string, AccountViewState>;
   updateState: UpdateState;
@@ -126,6 +135,8 @@ export function AccountSidebar({
   language,
   width,
   accounts,
+  platformTab,
+  onPlatformChange,
   activeAccountId,
   viewStates,
   updateState,
@@ -171,21 +182,34 @@ export function AccountSidebar({
     };
   }, [menuAccountId]);
 
-  const openCount = useMemo(
-    () => accounts.reduce((acc, item) => acc + (viewStates[item.id]?.isOpen ? 1 : 0), 0),
-    [accounts, viewStates],
+  const museCount = useMemo(
+    () => accounts.filter((a) => normalizePlatform(a.platform) === 'muse').length,
+    [accounts],
+  );
+  const tiktokCount = useMemo(
+    () => accounts.filter((a) => normalizePlatform(a.platform) === 'tiktok').length,
+    [accounts],
+  );
+  const platformAccounts = useMemo(
+    () => accounts.filter((a) => normalizePlatform(a.platform) === platformTab),
+    [accounts, platformTab],
   );
 
-  const hasClosedAccounts = openCount < accounts.length;
+  const openCount = useMemo(
+    () => platformAccounts.reduce((acc, item) => acc + (viewStates[item.id]?.isOpen ? 1 : 0), 0),
+    [platformAccounts, viewStates],
+  );
+
+  const hasClosedAccounts = openCount < platformAccounts.length;
   const hasOpenAccounts = openCount > 0;
   const hasUpdateReady =
     updateState.status === 'available' || updateState.status === 'downloaded';
 
   const filteredAccounts = useMemo(() => {
     const q = query.trim().toLowerCase();
-    if (!q) return accounts;
-    return accounts.filter((acc) => acc.name.toLowerCase().includes(q));
-  }, [accounts, query]);
+    if (!q) return platformAccounts;
+    return platformAccounts.filter((acc) => acc.name.toLowerCase().includes(q));
+  }, [platformAccounts, query]);
 
   return (
     <aside
@@ -215,6 +239,40 @@ export function AccountSidebar({
 
       {/* Primary action stack */}
       <div className="flex shrink-0 flex-col gap-2 px-3 pt-3 pb-2.5">
+        {/* Separate platform tabs (Muse | TikTok) */}
+        <div
+          role="tablist"
+          aria-label={t.platformLabel}
+          className="grid grid-cols-2 gap-1 rounded-lg border border-border-subtle bg-canvas/70 p-1"
+        >
+          <button
+            type="button"
+            role="tab"
+            aria-selected={platformTab === 'muse'}
+            onClick={() => onPlatformChange('muse')}
+            className={`h-7 rounded-md px-1.5 text-[11.5px] font-medium whitespace-nowrap transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-accent ${
+              platformTab === 'muse'
+                ? 'bg-surface-raised font-semibold text-ink-primary shadow-[0_1px_2px_rgba(0,0,0,0.3)]'
+                : 'text-ink-muted hover:text-ink-primary'
+            }`}
+          >
+            {t.platformMuse} ({museCount})
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={platformTab === 'tiktok'}
+            onClick={() => onPlatformChange('tiktok')}
+            className={`h-7 rounded-md px-1.5 text-[11.5px] font-medium whitespace-nowrap transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-accent ${
+              platformTab === 'tiktok'
+                ? 'bg-surface-raised font-semibold text-ink-primary shadow-[0_1px_2px_rgba(0,0,0,0.3)]'
+                : 'text-ink-muted hover:text-ink-primary'
+            }`}
+          >
+            {t.platformTikTok} ({tiktokCount})
+          </button>
+        </div>
+
         <button
           type="button"
           onClick={onAdd}
@@ -224,7 +282,7 @@ export function AccountSidebar({
           <span className="truncate">{t.newAccount}</span>
         </button>
 
-        {accounts.length > 0 && (
+        {platformAccounts.length > 0 && (
           <div className="grid grid-cols-2 gap-1 rounded-lg border border-border-subtle bg-canvas/70 p-1">
             <button
               type="button"
@@ -247,7 +305,7 @@ export function AccountSidebar({
           </div>
         )}
 
-        {accounts.length >= 2 && (
+        {platformAccounts.length >= 2 && (
           <div className="relative">
             <Search
               aria-hidden="true"
@@ -277,18 +335,20 @@ export function AccountSidebar({
       </div>
 
       {/* Section header */}
-      {accounts.length > 0 && (
+      {platformAccounts.length > 0 && (
         <div className="flex shrink-0 items-center justify-between gap-2 px-3.5 pt-0.5 pb-1.5 text-[11px] font-medium text-ink-muted">
-          <span className="truncate">{t.accountsHeading}</span>
+          <span className="truncate">
+            {platformTab === 'tiktok' ? t.platformTikTok : t.platformMuse}
+          </span>
           <span className="shrink-0 tabular-nums text-ink-muted/90">
-            {t.openCount(openCount, accounts.length)}
+            {t.openCount(openCount, platformAccounts.length)}
           </span>
         </div>
       )}
 
       {/* Account list — strictly clean at every width from 220px to 460px */}
       <nav aria-label={t.accountsHeading} className="min-h-0 flex-1 overflow-y-auto px-2 pb-3">
-        {accounts.length === 0 ? (
+        {platformAccounts.length === 0 ? (
           <div className="mx-1 mt-4 rounded-xl border border-dashed border-border-subtle bg-canvas/40 px-3 py-6 text-center">
             <p className="text-[12.5px] font-medium text-ink-secondary">{t.emptyAccountsTitle}</p>
             <p className="mt-1.5 text-[11.5px] leading-relaxed text-ink-muted">

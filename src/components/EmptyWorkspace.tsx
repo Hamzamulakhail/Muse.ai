@@ -13,7 +13,7 @@ import {
 import { getStrings, getTextDir } from '../lib/i18n';
 import {
   getPartitionName,
-  MUSE_HOME_URL,
+  getPlatformHomeUrl,
   type Account,
   type AccountViewState,
   type AppLanguage,
@@ -284,7 +284,7 @@ export function EmptyWorkspace({
             <div className="flex items-center justify-between gap-4">
               <dt className="text-ink-muted">{t.previewUrlLabel}</dt>
               <dd dir="ltr" className="font-mono text-[12.5px] text-ink-secondary">
-                {MUSE_HOME_URL}
+                {getPlatformHomeUrl(activeAccount.platform)}
               </dd>
             </div>
             <div className="flex items-center justify-between gap-4">

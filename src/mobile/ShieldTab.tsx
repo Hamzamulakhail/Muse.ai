@@ -1,6 +1,6 @@
 import { Shield, ShieldAlert, ShieldCheck } from 'lucide-react';
 import { useRef, useState } from 'react';
-import type { AppLanguage } from '../types/account';
+import { normalizePlatform, type AppLanguage } from '../types/account';
 import { GlassSwitch } from './MobilePrimitives';
 import { getMobileDir, getMobileStrings } from './mobileStrings';
 import {
@@ -141,6 +141,11 @@ export function ShieldTab({
                     />
                     <span className="truncate text-[14.5px] font-semibold text-white">
                       {acc.name}
+                    </span>
+                    <span className="shrink-0 rounded-md border border-white/10 bg-white/[0.06] px-1.5 py-0.5 text-[10px] font-semibold text-white/60">
+                      {normalizePlatform(acc.platform) === 'tiktok'
+                        ? t.platformTikTok
+                        : t.platformMuse}
                     </span>
                   </div>
 

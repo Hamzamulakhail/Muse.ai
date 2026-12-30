@@ -66,6 +66,8 @@ const api: MuseManagerAPI = {
 
   goHome: (id: string): Promise<void> => ipcRenderer.invoke('muse:view-home', id),
 
+  openUpload: (id: string): Promise<void> => ipcRenderer.invoke('muse:view-upload', id),
+
   openExternal: (id: string): Promise<void> => ipcRenderer.invoke('muse:view-open-external', id),
 
   checkForUpdates: (): Promise<UpdateState> => ipcRenderer.invoke('muse:check-updates'),

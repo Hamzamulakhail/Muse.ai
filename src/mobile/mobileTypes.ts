@@ -1,4 +1,4 @@
-import type { AppLanguage } from '../types/account';
+import type { AccountPlatform, AppLanguage } from '../types/account';
 
 export type TunnelMode = 'wireguard' | 'ssh' | 'ssl';
 export type SslSubMode = 'ssh-ssl' | 'ssl-proxy';
@@ -29,6 +29,7 @@ export interface MobileAccount {
   id: string;
   name: string;
   color: string;
+  platform?: AccountPlatform;
   proxyUrl?: string;
   tunnel: MobileTunnelConfig;
   createdAt: string;

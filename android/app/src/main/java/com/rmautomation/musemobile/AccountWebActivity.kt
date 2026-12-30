@@ -42,6 +42,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import org.json.JSONObject
 import org.mozilla.geckoview.AllowOrDeny
 import org.mozilla.geckoview.GeckoResult
@@ -74,6 +75,8 @@ class AccountWebActivity : AppCompatActivity() {
     )
 
     private lateinit var rootContainer: FrameLayout
+    private lateinit var topBarView: LinearLayout
+    private lateinit var progressTrackView: FrameLayout
     private lateinit var loadingOverlay: FrameLayout
     private lateinit var loadingCard: LinearLayout
     private lateinit var orbitView: View
@@ -134,6 +137,9 @@ class AccountWebActivity : AppCompatActivity() {
     private var accountJsonRaw: String = "{}"
     private var accountJson: JSONObject = JSONObject()
     private var language: String = "ps"
+    private var isTikTok: Boolean = false
+    private var homeUrl: String = MUSE_URL
+    private var platformHost: String = "muse.ai"
     private var tunnelEnabled: Boolean = false
     private var tunnelBadgeLabel: String = "WG"
     private var hasReceivedPageError: Boolean = false
@@ -166,6 +172,10 @@ class AccountWebActivity : AppCompatActivity() {
         val accountName = intent.getStringExtra(EXTRA_ACCOUNT_NAME) ?: tr("حساب", "Account")
         val accountColor = intent.getStringExtra(EXTRA_ACCOUNT_COLOR) ?: "#0EA5E9"
         accountJson = try { JSONObject(accountJsonRaw) } catch (_: Exception) { JSONObject() }
+        isTikTok = accountJson.optString("platform", "muse") == "tiktok"
+        homeUrl = if (isTikTok) TIKTOK_HOME_URL else MUSE_URL
+        platformHost = if (isTikTok) "tiktok.com" else "muse.ai"
+        mainCurrentUrl = homeUrl
         val tunnelObj = accountJson.optJSONObject("tunnel")
         tunnelEnabled = tunnelObj?.optBoolean("enabled", false) ?: false
         tunnelBadgeLabel = when (tunnelObj?.optString("mode", "wireguard")) {
@@ -213,7 +223,7 @@ class AccountWebActivity : AppCompatActivity() {
             setBackgroundColor(Color.parseColor("#06090D"))
         }
 
-        val topBar = LinearLayout(this).apply {
+        topBarView = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             layoutDirection = if (isEn()) View.LAYOUT_DIRECTION_LTR else View.LAYOUT_DIRECTION_RTL
@@ -224,6 +234,7 @@ class AccountWebActivity : AppCompatActivity() {
                 dp(58)
             )
         }
+        val topBar = topBarView
 
         val backBtn = makeVectorButton(R.drawable.ic_arrow_back, tr("شاته", "Back")) {
             val topPopup = popupStack.lastOrNull()
@@ -297,6 +308,42 @@ class AccountWebActivity : AppCompatActivity() {
         shieldPill.addView(shieldText)
         topBar.addView(shieldPill)
 
+        if (isTikTok) {
+            val uploadBtn = makeVectorButton(
+                R.drawable.ic_upload,
+                tr("ویډیو اپلوډ", "Upload video")
+            ) {
+                val target = popupStack.lastOrNull()?.session ?: mainSession
+                if (target != null) {
+                    hasReceivedPageError = false
+                    showLoadingState(
+                        title = tr("د اپلوډ پاڼه خلاصېږي...", "Opening upload page..."),
+                        body = TIKTOK_UPLOAD_URL,
+                        showActions = false,
+                        progress = 20
+                    )
+                    target.loadUri(TIKTOK_UPLOAD_URL)
+                }
+            }.apply {
+                background = RippleDrawable(
+                    ColorStateList.valueOf(Color.parseColor("#33BEF264")),
+                    GradientDrawable().apply {
+                        shape = GradientDrawable.OVAL
+                        setColor(Color.parseColor("#24A3E635"))
+                        setStroke(dp(1), Color.parseColor("#88BEF264"))
+                    },
+                    GradientDrawable().apply {
+                        shape = GradientDrawable.OVAL
+                        setColor(Color.WHITE)
+                    }
+                )
+                layoutParams = LinearLayout.LayoutParams(dp(38), dp(38)).apply {
+                    marginEnd = dp(8)
+                }
+            }
+            topBar.addView(uploadBtn)
+        }
+
         modeToggleButton = makeVectorButton(
             if (desktopMode) R.drawable.ic_mobile else R.drawable.ic_desktop,
             if (desktopMode) tr("موبایل حالت", "Mobile view") else tr("کمپیوټر حالت", "Desktop view")
@@ -330,10 +377,11 @@ class AccountWebActivity : AppCompatActivity() {
         topBar.addView(reloadButton)
         outer.addView(topBar)
 
-        val progressTrack = FrameLayout(this).apply {
+        progressTrackView = FrameLayout(this).apply {
             setBackgroundColor(Color.parseColor("#1AFFFFFF"))
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(2))
         }
+        val progressTrack = progressTrackView
         topProgressFill = View(this).apply {
             background = GradientDrawable(
                 GradientDrawable.Orientation.LEFT_RIGHT,
@@ -407,7 +455,7 @@ class AccountWebActivity : AppCompatActivity() {
             text = if (tunnelEnabled) {
                 tr("$tunnelBadgeLabel تونل وصلېږي...", "Connecting $tunnelBadgeLabel...")
             } else {
-                tr("muse.ai خلاصېږي...", "Opening muse.ai...")
+                tr("$platformHost خلاصېږي...", "Opening $platformHost...")
             }
             setTextColor(Color.WHITE)
             textSize = 17f
@@ -660,18 +708,18 @@ class AccountWebActivity : AppCompatActivity() {
         val s = mainSession
         if (s != null) {
             showLoadingState(
-                title = tr("muse.ai خلاصېږي...", "Opening muse.ai..."),
+                title = tr("$platformHost خلاصېږي...", "Opening $platformHost..."),
                 body = tr("بیا هڅه روانه ده...", "Retrying connection..."),
                 showActions = false,
                 progress = 20
             )
-            s.loadUri(mainCurrentUrl.ifBlank { MUSE_URL })
+            s.loadUri(mainCurrentUrl.ifBlank { homeUrl })
         } else {
             showLoadingState(
                 title = if (tunnelEnabled) {
                     tr("$tunnelBadgeLabel تونل وصلېږي...", "Connecting $tunnelBadgeLabel...")
                 } else {
-                    tr("muse.ai خلاصېږي...", "Opening muse.ai...")
+                    tr("$platformHost خلاصېږي...", "Opening $platformHost...")
                 },
                 body = if (tunnelEnabled) {
                     tr(
@@ -759,7 +807,7 @@ class AccountWebActivity : AppCompatActivity() {
                                 }
                                 shieldText.text = result.modeLabel
                                 shieldPill.visibility = View.VISIBLE
-                                loadingTitle.text = tr("muse.ai خلاصېږي...", "Opening muse.ai...")
+                                loadingTitle.text = tr("$platformHost خلاصېږي...", "Opening $platformHost...")
                                 loadingBody.text = tr("${result.modeLabel} تونل وصل شو ✓", "${result.modeLabel} tunnel connected ✓")
                                 updateProgressBars(52)
                                 AppRuntime.publishTunnelEvent(
@@ -877,10 +925,38 @@ class AccountWebActivity : AppCompatActivity() {
             }
         }
 
+        session.permissionDelegate = object : GeckoSession.PermissionDelegate {
+            override fun onContentPermissionRequest(
+                session: GeckoSession,
+                perm: GeckoSession.PermissionDelegate.ContentPermission
+            ): GeckoResult<Int> {
+                return when (perm.permission) {
+                    GeckoSession.PermissionDelegate.PERMISSION_AUTOPLAY_AUDIBLE,
+                    GeckoSession.PermissionDelegate.PERMISSION_AUTOPLAY_INAUDIBLE ->
+                        GeckoResult.fromValue(GeckoSession.PermissionDelegate.ContentPermission.VALUE_ALLOW)
+                    else ->
+                        GeckoResult.fromValue(GeckoSession.PermissionDelegate.ContentPermission.VALUE_DENY)
+                }
+            }
+        }
+
         session.contentDelegate = object : GeckoSession.ContentDelegate {
             override fun onTitleChange(session: GeckoSession, title: String?) {
                 if (popupHolder != null && !title.isNullOrBlank()) {
                     popupHolder.titleView.text = title
+                }
+            }
+
+            override fun onFullScreen(session: GeckoSession, fullScreen: Boolean) {
+                topBarView.visibility = if (fullScreen) View.GONE else View.VISIBLE
+                progressTrackView.visibility = if (fullScreen) View.GONE else View.VISIBLE
+                val controller = WindowInsetsControllerCompat(window, window.decorView)
+                if (fullScreen) {
+                    controller.systemBarsBehavior =
+                        WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                    controller.hide(WindowInsetsCompat.Type.systemBars())
+                } else {
+                    controller.show(WindowInsetsCompat.Type.systemBars())
                 }
             }
 
@@ -908,7 +984,7 @@ class AccountWebActivity : AppCompatActivity() {
                 }
                 try {
                     AlertDialog.Builder(this@AccountWebActivity)
-                        .setTitle(prompt.title?.ifBlank { "muse.ai" } ?: "muse.ai")
+                        .setTitle(prompt.title?.ifBlank { platformHost } ?: platformHost)
                         .setMessage(prompt.message ?: "")
                         .setPositiveButton(tr("سمه ده", "OK")) { _, _ -> result.complete(prompt.dismiss()) }
                         .setOnCancelListener { result.complete(prompt.dismiss()) }
@@ -930,7 +1006,7 @@ class AccountWebActivity : AppCompatActivity() {
                 }
                 try {
                     AlertDialog.Builder(this@AccountWebActivity)
-                        .setTitle(prompt.title?.ifBlank { "muse.ai" } ?: "muse.ai")
+                        .setTitle(prompt.title?.ifBlank { platformHost } ?: platformHost)
                         .setMessage(prompt.message ?: "")
                         .setPositiveButton(tr("هو", "OK")) { _, _ ->
                             result.complete(prompt.confirm(GeckoSession.PromptDelegate.ButtonPrompt.Type.POSITIVE))
@@ -960,7 +1036,7 @@ class AccountWebActivity : AppCompatActivity() {
                         setText(prompt.defaultValue ?: "")
                     }
                     AlertDialog.Builder(this@AccountWebActivity)
-                        .setTitle(prompt.title?.ifBlank { "muse.ai" } ?: "muse.ai")
+                        .setTitle(prompt.title?.ifBlank { platformHost } ?: platformHost)
                         .setMessage(prompt.message ?: "")
                         .setView(input)
                         .setPositiveButton(tr("سمه ده", "OK")) { _, _ ->
@@ -990,7 +1066,7 @@ class AccountWebActivity : AppCompatActivity() {
                 val labels = choices.map { it.label ?: "" }.toTypedArray()
                 try {
                     AlertDialog.Builder(this@AccountWebActivity)
-                        .setTitle(prompt.title?.ifBlank { "muse.ai" } ?: "muse.ai")
+                        .setTitle(prompt.title?.ifBlank { platformHost } ?: platformHost)
                         .setItems(labels) { _, which ->
                             result.complete(prompt.confirm(choices[which]))
                         }
@@ -1016,10 +1092,17 @@ class AccountWebActivity : AppCompatActivity() {
                 pendingFileResult = result
                 pendingFilePrompt = prompt
                 return try {
-                    val mime = prompt.mimeTypes?.firstOrNull()?.takeIf { it.isNotBlank() } ?: "*/*"
+                    val rawTypes = prompt.mimeTypes?.filter { !it.isNullOrBlank() } ?: emptyList()
                     val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
                         addCategory(Intent.CATEGORY_OPENABLE)
-                        type = mime
+                        when {
+                            rawTypes.isEmpty() -> type = "*/*"
+                            rawTypes.size == 1 -> type = rawTypes[0]
+                            else -> {
+                                type = "*/*"
+                                putExtra(Intent.EXTRA_MIME_TYPES, rawTypes.toTypedArray())
+                            }
+                        }
                         if (prompt.type == GeckoSession.PromptDelegate.FilePrompt.Type.MULTIPLE) {
                             putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
                         }
@@ -1210,7 +1293,7 @@ class AccountWebActivity : AppCompatActivity() {
                 ViewGroup.LayoutParams.MATCH_PARENT
             )
         )
-        session.loadUri(MUSE_URL)
+        session.loadUri(homeUrl)
     }
 
     private fun showBlockedError(code: String, detail: String?) {
@@ -1334,6 +1417,8 @@ class AccountWebActivity : AppCompatActivity() {
 
     companion object {
         private const val MUSE_URL = "https://muse.ai"
+        private const val TIKTOK_HOME_URL = "https://www.tiktok.com/"
+        private const val TIKTOK_UPLOAD_URL = "https://www.tiktok.com/tiktokstudio/upload?from=webapp"
         const val EXTRA_ACCOUNT_JSON = "account_json"
         const val EXTRA_ACCOUNT_ID = "account_id"
         const val EXTRA_ACCOUNT_NAME = "account_name"

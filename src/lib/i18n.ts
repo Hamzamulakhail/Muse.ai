@@ -4,6 +4,10 @@ export interface UIStrings {
   windowTitle: string;
   appName: string;
   appSubtitle: string;
+  platformMuse: string;
+  platformTikTok: string;
+  platformLabel: string;
+  uploadVideo: string;
   accountsHeading: string;
   newAccount: string;
   searchPlaceholder: string;
@@ -163,9 +167,13 @@ function getWgErrorEnglish(code?: WireGuardErrorCode | string | null): string {
 }
 
 const ps: UIStrings = {
-  windowTitle: 'Muse Multiple Accounts — میوز حسابونه',
-  appName: 'Muse Multiple Accounts',
+  windowTitle: 'RM Multi Accounts — جلا حسابونه',
+  appName: 'RM Multi Accounts',
   appSubtitle: 'د جلا ناستو خوندي مدیر',
+  platformMuse: 'میوز',
+  platformTikTok: 'ټیک ټاک',
+  platformLabel: 'پلاتفارم',
+  uploadVideo: 'ویډیو اپلوډ',
   accountsHeading: 'حسابونه',
   newAccount: 'نوی حساب',
   searchPlaceholder: 'د حساب لټون...',
@@ -173,7 +181,7 @@ const ps: UIStrings = {
   noSearchResults: 'دغه نوم سره کوم حساب ونه موندل شو.',
   emptyAccountsTitle: 'تر اوسه کوم حساب نه دی اضافه شوی',
   emptyAccountsBody:
-    'خپل لومړنی میټا میوز حساب اضافه کړئ. هر حساب په بشپړه توګه بند پاتې کېږي ترڅو تاسو پخپله خلاص نه کړئ.',
+    'خپل لومړنی میوز یا ټیک ټاک حساب اضافه کړئ. هر حساب په بشپړه توګه بند پاتې کېږي ترڅو تاسو پخپله خلاص نه کړئ.',
   addFirstAccount: 'لومړی حساب اضافه کړئ',
 
   openAccount: 'خلاصول',
@@ -302,9 +310,13 @@ const ps: UIStrings = {
 };
 
 const en: UIStrings = {
-  windowTitle: 'Muse Multiple Accounts',
-  appName: 'Muse Multiple Accounts',
+  windowTitle: 'RM Multi Accounts',
+  appName: 'RM Multi Accounts',
   appSubtitle: 'Isolated Session Manager',
+  platformMuse: 'Muse',
+  platformTikTok: 'TikTok',
+  platformLabel: 'Platform',
+  uploadVideo: 'Upload video',
   accountsHeading: 'Accounts',
   newAccount: 'New account',
   searchPlaceholder: 'Search accounts...',
@@ -312,7 +324,7 @@ const en: UIStrings = {
   noSearchResults: 'No accounts match your search.',
   emptyAccountsTitle: 'No accounts added yet',
   emptyAccountsBody:
-    'Add your first Meta Muse account. Every account stays completely closed and offline until you explicitly open it.',
+    'Add your first Muse or TikTok account. Every account stays completely closed and offline until you explicitly open it.',
   addFirstAccount: 'Add first account',
 
   openAccount: 'Open',

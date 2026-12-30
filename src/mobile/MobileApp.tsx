@@ -1,6 +1,11 @@
 import { AnimatePresence, motion } from 'framer-motion';
 import { useCallback, useEffect, useState } from 'react';
-import { ACCOUNT_COLORS, type AppLanguage } from '../types/account';
+import {
+  ACCOUNT_COLORS,
+  normalizePlatform,
+  type AccountPlatform,
+  type AppLanguage,
+} from '../types/account';
 import { AccountSheet } from './AccountSheet';
 import { AccountsTab } from './AccountsTab';
 import { HomeTab } from './HomeTab';
@@ -144,13 +149,14 @@ export default function MobileApp({ onSwitchDesktop }: { onSwitchDesktop?: () =>
   const [splashKey, setSplashKey] = useState(1);
   const [showSplash, setShowSplash] = useState(true);
   const [activeTab, setActiveTab] = useState<MobileTab>('home');
+  const [platformTab, setPlatformTab] = useState<AccountPlatform>('muse');
   const [quickOpen, setQuickOpen] = useState(false);
   const [workspaceAccountId, setWorkspaceAccountId] = useState<string | null>(null);
   const [sheetState, setSheetState] = useState<
     { mode: 'create' } | { mode: 'edit'; account: MobileAccount } | null
   >(null);
   const [updateEvent, setUpdateEvent] = useState<NativeUpdateEvent>({ status: 'idle' });
-  const appVersion = getNativeAppVersion('1.4.0');
+  const appVersion = getNativeAppVersion('1.5.0');
   const isNative = isNativeAndroid();
 
   const dir = getMobileDir(store.language);
@@ -301,6 +307,7 @@ export default function MobileApp({ onSwitchDesktop }: { onSwitchDesktop?: () =>
     (payload: {
       name: string;
       color: string;
+      platform: AccountPlatform;
       tunnel: Partial<MobileTunnelConfig>;
       passwordDraft?: string;
     }) => {
@@ -332,10 +339,12 @@ export default function MobileApp({ onSwitchDesktop }: { onSwitchDesktop?: () =>
       if (isNative && payload.passwordDraft) {
         nativeSaveSshPassword(newId, payload.passwordDraft);
       }
+      const nextPlatform = normalizePlatform(payload.platform);
       const created: MobileAccount = {
         id: newId,
         name: payload.name,
         color: payload.color || ACCOUNT_COLORS[store.accounts.length % ACCOUNT_COLORS.length],
+        platform: nextPlatform,
         tunnel: {
           mode: payload.tunnel.mode ?? 'wireguard',
           enabled: Boolean(payload.tunnel.enabled),
@@ -354,6 +363,7 @@ export default function MobileApp({ onSwitchDesktop }: { onSwitchDesktop?: () =>
         createdAt: now,
         lastUsedAt: now,
       };
+      setPlatformTab(nextPlatform);
       setStore((prev) => ({
         ...prev,
         accounts: [created, ...prev.accounts],
@@ -493,6 +503,8 @@ export default function MobileApp({ onSwitchDesktop }: { onSwitchDesktop?: () =>
                 <HomeTab
                   language={store.language}
                   accounts={store.accounts}
+                  platformTab={platformTab}
+                  onPlatformChange={setPlatformTab}
                   viewStates={viewStates}
                   onRunAccount={(id) => launchAccount(id, true)}
                   onTogglePower={handleTogglePower}
@@ -514,6 +526,8 @@ export default function MobileApp({ onSwitchDesktop }: { onSwitchDesktop?: () =>
                 <AccountsTab
                   language={store.language}
                   accounts={store.accounts}
+                  platformTab={platformTab}
+                  onPlatformChange={setPlatformTab}
                   viewStates={viewStates}
                   onRunAccount={(id) => launchAccount(id, true)}
                   onTogglePower={handleTogglePower}
@@ -593,12 +607,13 @@ export default function MobileApp({ onSwitchDesktop }: { onSwitchDesktop?: () =>
             sheetState?.mode === 'edit'
               ? `edit-${sheetState.account.id}`
               : sheetState?.mode === 'create'
-                ? 'create-new'
+                ? `create-${platformTab}`
                 : 'closed'
           }
           open={sheetState !== null}
           language={store.language}
           mode={sheetState?.mode ?? 'create'}
+          defaultPlatform={platformTab}
           account={editingAccountLive}
           onClose={() => setSheetState(null)}
           onSave={handleSaveAccount}

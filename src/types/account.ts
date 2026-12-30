@@ -1,4 +1,20 @@
 export const MUSE_HOME_URL = 'https://muse.ai';
+export const TIKTOK_HOME_URL = 'https://www.tiktok.com/';
+export const TIKTOK_UPLOAD_URL = 'https://www.tiktok.com/tiktokstudio/upload?from=webapp';
+
+export type AccountPlatform = 'muse' | 'tiktok';
+
+export function normalizePlatform(value: unknown): AccountPlatform {
+  return value === 'tiktok' ? 'tiktok' : 'muse';
+}
+
+export function getPlatformHomeUrl(platform?: AccountPlatform): string {
+  return platform === 'tiktok' ? TIKTOK_HOME_URL : MUSE_HOME_URL;
+}
+
+export function getPlatformHost(platform?: AccountPlatform): string {
+  return platform === 'tiktok' ? 'tiktok.com' : 'muse.ai';
+}
 
 export const SIDEBAR_WIDTH = 280;
 export const SIDEBAR_MIN_WIDTH = 220;
@@ -37,6 +53,8 @@ export interface Account {
   id: string;
   name: string;
   color: string;
+  /** Platform for this isolated account session (defaults to 'muse' for backward compatibility). */
+  platform?: AccountPlatform;
   /** Optional user-supplied proxy URL (http://, https://, socks4://, socks5://). Never stores credentials. */
   proxyUrl?: string;
   /** Strict per-account WireGuard kill switch: when true, account CANNOT open unless tunnel is verified connected. */
@@ -95,6 +113,7 @@ export interface AppSnapshot {
 export interface CreateAccountInput {
   name: string;
   color?: string;
+  platform?: AccountPlatform;
   proxyUrl?: string;
   wgEnabled?: boolean;
 }
@@ -141,6 +160,7 @@ export interface MuseManagerAPI {
   goForward: (id: string) => Promise<void>;
   reload: (id: string) => Promise<void>;
   goHome: (id: string) => Promise<void>;
+  openUpload: (id: string) => Promise<void>;
   openExternal: (id: string) => Promise<void>;
   checkForUpdates: () => Promise<UpdateState>;
   downloadUpdate: () => Promise<void>;

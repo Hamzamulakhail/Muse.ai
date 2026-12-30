@@ -7,10 +7,13 @@ import {
   Power,
   RotateCw,
   ShieldCheck,
+  Upload,
 } from 'lucide-react';
 import { getStrings, getTextDir } from '../lib/i18n';
 import {
-  MUSE_HOME_URL,
+  getPlatformHomeUrl,
+  getPlatformHost,
+  normalizePlatform,
   type Account,
   type AccountViewState,
   type AppLanguage,
@@ -29,15 +32,17 @@ interface TopToolbarProps {
   onForward: () => void;
   onReload: () => void;
   onHome: () => void;
+  onUpload: () => void;
   onOpenExternal: () => void;
 }
 
-function formatHost(rawUrl?: string): string {
+function formatHost(rawUrl: string | undefined, account: Account | null): string {
+  const fallbackHost = getPlatformHost(account?.platform);
   try {
-    const parsed = new URL(rawUrl || MUSE_HOME_URL);
-    return parsed.hostname;
+    const parsed = new URL(rawUrl || getPlatformHomeUrl(account?.platform));
+    return parsed.hostname || fallbackHost;
   } catch {
-    return 'muse.ai';
+    return fallbackHost;
   }
 }
 
@@ -54,6 +59,7 @@ export function TopToolbar({
   onForward,
   onReload,
   onHome,
+  onUpload,
   onOpenExternal,
 }: TopToolbarProps) {
   const t = getStrings(language);
@@ -64,7 +70,8 @@ export function TopToolbar({
   const canBack = Boolean(isElectron && isOpen && viewState?.canGoBack);
   const canForward = Boolean(isElectron && isOpen && viewState?.canGoForward);
   const isLoading = Boolean(isOpen && viewState?.isLoading);
-  const host = formatHost(viewState?.url);
+  const isTikTok = normalizePlatform(activeAccount?.platform) === 'tiktok';
+  const host = formatHost(viewState?.url, activeAccount);
 
   const BackIcon = isRtl ? ArrowRight : ArrowLeft;
   const ForwardIcon = isRtl ? ArrowLeft : ArrowRight;
@@ -180,6 +187,19 @@ export function TopToolbar({
               >
                 <Home className="h-4 w-4" />
               </button>
+              {isTikTok && (
+                <button
+                  type="button"
+                  onClick={onUpload}
+                  disabled={!isElectron}
+                  title={t.uploadVideo}
+                  aria-label={t.uploadVideo}
+                  className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-md border border-emerald-400/40 bg-emerald-500/15 px-2.5 text-[12px] font-semibold whitespace-nowrap text-emerald-300 transition-colors duration-150 hover:bg-emerald-500/25 disabled:cursor-not-allowed disabled:opacity-35 focus-visible:outline-2 focus-visible:outline-emerald-400"
+                >
+                  <Upload className="h-3.5 w-3.5 shrink-0" />
+                  <span>{t.uploadVideo}</span>
+                </button>
+              )}
               {isElectron && (
                 <button
                   type="button"

@@ -10,10 +10,12 @@ import { getStrings } from './lib/i18n';
 import {
   ACCOUNT_COLORS,
   clampSidebarWidth,
+  normalizePlatform,
   SIDEBAR_MAX_WIDTH,
   SIDEBAR_MIN_WIDTH,
   SIDEBAR_WIDTH,
   type Account,
+  type AccountPlatform,
   type AppLanguage,
   type AppSnapshot,
   type MuseManagerAPI,
@@ -33,9 +35,9 @@ const INITIAL_SNAPSHOT: AppSnapshot = {
   sidebarWidth: SIDEBAR_WIDTH,
   language: 'ps',
   viewStates: {},
-  updateState: { status: 'idle', currentVersion: '1.3.0' },
+  updateState: { status: 'idle', currentVersion: '1.4.0' },
   isElectron: false,
-  appVersion: '1.3.0',
+  appVersion: '1.4.0',
 };
 
 export default function App() {
@@ -50,6 +52,7 @@ export default function App() {
   const [isResizing, setIsResizing] = useState(false);
   const [ready, setReady] = useState(false);
   const [modal, setModal] = useState<ModalState>(null);
+  const [platformTab, setPlatformTab] = useState<AccountPlatform>('muse');
   const dragRafRef = useRef<number | null>(null);
   const pendingWidthRef = useRef<number>(SIDEBAR_WIDTH);
 
@@ -155,8 +158,22 @@ export default function App() {
   );
 
   const handleCreateAccount = useCallback(
-    async (name: string, color: string, proxyUrl: string, wgEnabled: boolean) => {
-      const next = await api.createAccount({ name, color, proxyUrl, wgEnabled });
+    async (
+      name: string,
+      color: string,
+      proxyUrl: string,
+      wgEnabled: boolean,
+      platform: AccountPlatform,
+    ) => {
+      const normalized = normalizePlatform(platform);
+      const next = await api.createAccount({
+        name,
+        color,
+        platform: normalized,
+        proxyUrl,
+        wgEnabled,
+      });
+      setPlatformTab(normalized);
       setSnapshot(next);
     },
     [api],
@@ -316,6 +333,8 @@ export default function App() {
             language={snapshot.language}
             width={sidebarWidth}
             accounts={snapshot.accounts}
+            platformTab={platformTab}
+            onPlatformChange={setPlatformTab}
             activeAccountId={snapshot.activeAccountId}
             viewStates={snapshot.viewStates}
             updateState={snapshot.updateState}
@@ -398,6 +417,9 @@ export default function App() {
           onHome={() => {
             if (activeAccount) void api.goHome(activeAccount.id);
           }}
+          onUpload={() => {
+            if (activeAccount) void api.openUpload(activeAccount.id);
+          }}
           onOpenExternal={() => {
             if (activeAccount) void api.openExternal(activeAccount.id);
           }}
@@ -435,6 +457,7 @@ export default function App() {
           language={snapshot.language}
           mode="create"
           initialColor={nextDefaultColor}
+          initialPlatform={platformTab}
           onSubmit={handleCreateAccount}
           onClose={() => setModal(null)}
         />
@@ -447,6 +470,7 @@ export default function App() {
           accountId={modal.account.id}
           initialName={modal.account.name}
           initialColor={modal.account.color}
+          initialPlatform={normalizePlatform(modal.account.platform)}
           initialProxyUrl={modal.account.proxyUrl ?? ''}
           initialWgEnabled={Boolean(modal.account.wgEnabled)}
           wgConfigName={

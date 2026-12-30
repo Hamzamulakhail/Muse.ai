@@ -1,14 +1,16 @@
 import { motion } from 'framer-motion';
 import { ChevronLeft, ChevronRight, Plus } from 'lucide-react';
-import type { AppLanguage } from '../types/account';
+import { normalizePlatform, type AccountPlatform, type AppLanguage } from '../types/account';
 import { AccountRowCard } from './AccountRowCard';
-import { MobileBrandLogo, RadialStatusRing } from './MobilePrimitives';
+import { LiquidSegmentedControl, MobileBrandLogo, RadialStatusRing } from './MobilePrimitives';
 import { getMobileDir, getMobileStrings } from './mobileStrings';
 import type { MobileAccount, MobileViewState } from './mobileTypes';
 
 interface HomeTabProps {
   language: AppLanguage;
   accounts: MobileAccount[];
+  platformTab: AccountPlatform;
+  onPlatformChange: (platform: AccountPlatform) => void;
   viewStates: Record<string, MobileViewState>;
   onRunAccount: (id: string) => void;
   onTogglePower: (id: string, nextOpen: boolean) => void;
@@ -21,11 +23,13 @@ interface HomeTabProps {
  * Sleek zero-duplication OLED Dashboard:
  * - Clean minimal top bar (logo + name + live status indicator)
  * - Compact horizontal hero card with glowing radial ring + live stacked numbers
- * - Accounts list right above the fold with direct 1-tap Run ▶ + ON/OFF switch
+ * - Separate Muse & TikTok platform tabs right above the fold with direct 1-tap Run ▶
  */
 export function HomeTab({
   language,
   accounts,
+  platformTab,
+  onPlatformChange,
   viewStates,
   onRunAccount,
   onTogglePower,
@@ -47,6 +51,10 @@ export function HomeTab({
   const totalProtected = accounts.filter((a) => a.tunnel.enabled).length;
   const offlineCount = Math.max(0, accounts.length - openCount);
   const closedPlainCount = Math.max(0, offlineCount - armedClosedCount);
+
+  const museCount = accounts.filter((a) => normalizePlatform(a.platform) === 'muse').length;
+  const tiktokCount = accounts.filter((a) => normalizePlatform(a.platform) === 'tiktok').length;
+  const platformAccounts = accounts.filter((a) => normalizePlatform(a.platform) === platformTab);
 
   return (
     <motion.div
@@ -137,11 +145,24 @@ export function HomeTab({
         </div>
       </section>
 
+      {/* Separate platform tabs (Muse | TikTok) */}
+      <LiquidSegmentedControl<AccountPlatform>
+        layoutId="home-platform-pill"
+        value={platformTab}
+        onChange={onPlatformChange}
+        options={[
+          { value: 'muse', label: `${t.platformMuse} (${museCount})` },
+          { value: 'tiktok', label: `${t.platformTikTok} (${tiktokCount})` },
+        ]}
+      />
+
       {/* Accounts right above the fold with direct 1-tap Run ▶ */}
       <section className="flex flex-col gap-2.5">
         <div className="flex items-center justify-between px-1">
-          <h2 className="text-[13.5px] font-semibold text-white/90">{t.accountsSection}</h2>
-          {accounts.length > 0 && (
+          <h2 className="text-[13.5px] font-semibold text-white/90">
+            {platformTab === 'tiktok' ? t.platformTikTok : t.platformMuse}
+          </h2>
+          {platformAccounts.length > 0 && (
             <button
               type="button"
               onClick={onViewAllAccounts}
@@ -153,7 +174,7 @@ export function HomeTab({
           )}
         </div>
 
-        {accounts.length === 0 ? (
+        {platformAccounts.length === 0 ? (
           <div className="rounded-[24px] border border-dashed border-white/15 bg-white/[0.025] px-5 py-9 text-center">
             <p className="text-[15px] font-semibold text-white">{t.emptyTitle}</p>
             <p className="mt-1.5 text-[12.5px] leading-relaxed text-white/50">{t.emptyBody}</p>
@@ -169,7 +190,7 @@ export function HomeTab({
           </div>
         ) : (
           <div className="flex flex-col gap-2">
-            {accounts.slice(0, 6).map((acc) => (
+            {platformAccounts.slice(0, 6).map((acc) => (
               <AccountRowCard
                 key={acc.id}
                 language={language}
