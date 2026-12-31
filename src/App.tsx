@@ -35,9 +35,9 @@ const INITIAL_SNAPSHOT: AppSnapshot = {
   sidebarWidth: SIDEBAR_WIDTH,
   language: 'ps',
   viewStates: {},
-  updateState: { status: 'idle', currentVersion: '1.4.0' },
+  updateState: { status: 'idle', currentVersion: '1.4.1' },
   isElectron: false,
-  appVersion: '1.4.0',
+  appVersion: '1.4.1',
 };
 
 export default function App() {

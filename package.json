@@ -4,7 +4,7 @@
   "description": "RM Multi Accounts Manager for Windows (Muse & TikTok)",
   "author": "RM Automation",
   "private": true,
-  "version": "1.4.0",
+  "version": "1.4.1",
   "type": "module",
   "main": "dist-electron/main.cjs",
   "scripts": {

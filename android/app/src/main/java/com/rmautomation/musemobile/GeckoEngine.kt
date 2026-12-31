@@ -11,6 +11,7 @@ import org.mozilla.geckoview.WebExtension
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
 
 /**
  * Process-wide Mozilla GeckoView (Firefox 143) runtime singleton.
@@ -38,6 +39,10 @@ object GeckoEngine {
     private val readyWaiters: MutableList<(Boolean) -> Unit> = mutableListOf()
     private val ackCallbacks = ConcurrentHashMap<Int, () -> Unit>()
     private val requestCounter = AtomicInteger(1)
+    private val ownerCounter = AtomicLong(1L)
+
+    @Volatile
+    private var activeOwner: Long = 0L
 
     @Volatile
     private var desiredProxyJson: JSONObject = JSONObject()
@@ -46,6 +51,14 @@ object GeckoEngine {
         .put("port", 1)
 
     fun contextIdForAccount(accountId: String): String = "muse_account_$accountId"
+
+    fun claimOwner(): Long {
+        val token = ownerCounter.getAndIncrement()
+        activeOwner = token
+        return token
+    }
+
+    fun isOwner(token: Long): Boolean = token != 0L && activeOwner == token
 
     @Synchronized
     fun getOrCreateRuntime(context: Context): GeckoRuntime {
@@ -193,7 +206,12 @@ object GeckoEngine {
         )
     }
 
-    fun applyFailClosedBlock() {
+    fun applyFailClosedBlock(ownerToken: Long? = null) {
+        if (ownerToken != null && ownerToken != activeOwner) {
+            // Ignore stale teardown calls from a previously destroyed Activity so a newly opened
+            // account session never gets silently switched to the blocked loopback port.
+            return
+        }
         val payload = JSONObject()
             .put("mode", "block")
             .put("host", "127.0.0.1")

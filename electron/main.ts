@@ -36,6 +36,7 @@ let wgManager: WireGuardManager | null = null;
 let overlayOpen = false;
 let currentSidebarWidth = SIDEBAR_WIDTH;
 let statePushTimer: NodeJS.Timeout | null = null;
+let resizeTimer: NodeJS.Timeout | null = null;
 
 /**
  * Tracks live open WebContentsViews and explicit network-unlock flags.
@@ -44,6 +45,7 @@ let statePushTimer: NodeJS.Timeout | null = null;
  */
 const accountViews = new Map<string, WebContentsView>();
 const accountViewStates = new Map<string, AccountViewState>();
+const accountViewBounds = new Map<string, string>();
 const accountPopupWindows = new Map<string, Set<BrowserWindow>>();
 const unlockedPartitions = new Set<string>();
 const guardedSessions = new Set<string>();
@@ -155,7 +157,7 @@ function pushState(immediate = false): void {
     if (mainWindow && !mainWindow.isDestroyed()) {
       mainWindow.webContents.send(STATE_CHANGED_CHANNEL, buildSnapshot());
     }
-  }, 40);
+  }, 80);
 }
 
 function assertAuthorizedSender(event: IpcMainInvokeEvent): void {
@@ -188,11 +190,22 @@ function syncViewVisibilityAndBounds(): void {
   if (!mainWindow || mainWindow.isDestroyed() || !accountStore) return;
   const activeId = accountStore.getData().activeAccountId;
   const bounds = computeViewBounds();
+  const boundsKey = `${bounds.x}:${bounds.y}:${bounds.width}:${bounds.height}`;
 
   for (const [id, view] of accountViews.entries()) {
     const shouldShow = !overlayOpen && id === activeId;
-    view.setBounds(bounds);
-    view.setVisible(shouldShow);
+    if (shouldShow) {
+      if (accountViewBounds.get(id) !== boundsKey) {
+        view.setBounds(bounds);
+        accountViewBounds.set(id, boundsKey);
+      }
+      view.setVisible(true);
+    } else {
+      view.setVisible(false);
+    }
+    if (!view.webContents.isDestroyed()) {
+      view.webContents.setAudioMuted(!shouldShow);
+    }
   }
 }
 
@@ -256,20 +269,30 @@ function trackPopupWindow(accountId: string, popup: BrowserWindow): void {
   });
 }
 
-function updateNavFlags(accountId: string, view: WebContentsView): void {
-  if (view.webContents.isDestroyed()) return;
+function updateNavFlags(accountId: string, view: WebContentsView): boolean {
+  if (view.webContents.isDestroyed()) return false;
   const state = getViewState(accountId);
   const nav = view.webContents.navigationHistory;
-  state.canGoBack = nav ? nav.canGoBack() : false;
-  state.canGoForward = nav ? nav.canGoForward() : false;
+  const nextCanGoBack = nav ? nav.canGoBack() : false;
+  const nextCanGoForward = nav ? nav.canGoForward() : false;
   const currentUrl = view.webContents.getURL();
-  if (currentUrl) {
-    state.url = currentUrl;
-  }
+  const nextUrl = currentUrl || state.url;
   const title = view.webContents.getTitle();
-  if (title) {
-    state.title = title;
+  const nextTitle = title || state.title;
+
+  const changed =
+    state.canGoBack !== nextCanGoBack ||
+    state.canGoForward !== nextCanGoForward ||
+    state.url !== nextUrl ||
+    state.title !== nextTitle;
+
+  if (changed) {
+    state.canGoBack = nextCanGoBack;
+    state.canGoForward = nextCanGoForward;
+    state.url = nextUrl;
+    state.title = nextTitle;
   }
+  return changed;
 }
 
 async function openAccountView(accountId: string): Promise<void> {
@@ -354,7 +377,7 @@ async function openAccountView(accountId: string): Promise<void> {
       allowRunningInsecureContent: false,
       navigateOnDragDrop: false,
       spellcheck: false,
-      backgroundThrottling: false,
+      backgroundThrottling: true,
     },
   });
 
@@ -438,19 +461,23 @@ async function openAccountView(accountId: string): Promise<void> {
   });
 
   wc.on('did-navigate', () => {
-    updateNavFlags(accountId, view);
-    pushState();
+    if (updateNavFlags(accountId, view)) {
+      pushState();
+    }
   });
 
   wc.on('did-navigate-in-page', () => {
-    updateNavFlags(accountId, view);
-    pushState();
+    if (updateNavFlags(accountId, view)) {
+      pushState();
+    }
   });
 
   wc.on('page-title-updated', (_event, title) => {
     const current = getViewState(accountId);
-    current.title = title;
-    pushState();
+    if (current.title !== title) {
+      current.title = title;
+      pushState();
+    }
   });
 
   wc.on('did-fail-load', (_event, errorCode, errorDescription, _validatedURL, isMainFrame) => {
@@ -463,8 +490,15 @@ async function openAccountView(accountId: string): Promise<void> {
 
   accountViews.set(accountId, view);
   mainWindow.contentView.addChildView(view);
-  view.setBounds(computeViewBounds());
-  view.setVisible(!overlayOpen && accountStore.getData().activeAccountId === accountId);
+  const initialBounds = computeViewBounds();
+  view.setBounds(initialBounds);
+  accountViewBounds.set(
+    accountId,
+    `${initialBounds.x}:${initialBounds.y}:${initialBounds.width}:${initialBounds.height}`,
+  );
+  const isVisible = !overlayOpen && accountStore.getData().activeAccountId === accountId;
+  view.setVisible(isVisible);
+  wc.setAudioMuted(!isVisible);
 
   void wc.loadURL(getPlatformHomeUrl(account.platform));
 }
@@ -494,6 +528,7 @@ async function closeAccountView(
   const view = accountViews.get(accountId);
   if (view) {
     accountViews.delete(accountId);
+    accountViewBounds.delete(accountId);
     if (mainWindow && !mainWindow.isDestroyed()) {
       mainWindow.contentView.removeChildView(view);
     }
@@ -1025,17 +1060,37 @@ function createMainWindow(): void {
     }
   });
 
-  const reposition = (): void => {
+  const repositionNow = (): void => {
+    if (resizeTimer) {
+      clearTimeout(resizeTimer);
+      resizeTimer = null;
+    }
     syncViewVisibilityAndBounds();
   };
 
-  mainWindow.on('resize', reposition);
-  mainWindow.on('maximize', reposition);
-  mainWindow.on('unmaximize', reposition);
-  mainWindow.on('enter-full-screen', reposition);
-  mainWindow.on('leave-full-screen', reposition);
+  const repositionThrottled = (): void => {
+    if (resizeTimer) return;
+    resizeTimer = setTimeout(() => {
+      resizeTimer = null;
+      syncViewVisibilityAndBounds();
+    }, 32);
+  };
+
+  mainWindow.on('resize', repositionThrottled);
+  mainWindow.on('maximize', repositionNow);
+  mainWindow.on('unmaximize', repositionNow);
+  mainWindow.on('enter-full-screen', repositionNow);
+  mainWindow.on('leave-full-screen', repositionNow);
 
   mainWindow.on('closed', () => {
+    if (resizeTimer) {
+      clearTimeout(resizeTimer);
+      resizeTimer = null;
+    }
+    if (statePushTimer) {
+      clearTimeout(statePushTimer);
+      statePushTimer = null;
+    }
     for (const [id, view] of accountViews.entries()) {
       unlockedPartitions.delete(id);
       if (!view.webContents.isDestroyed()) {
@@ -1043,6 +1098,7 @@ function createMainWindow(): void {
       }
       accountViews.delete(id);
     }
+    accountViewBounds.clear();
     for (const popups of accountPopupWindows.values()) {
       for (const popup of popups) {
         if (!popup.isDestroyed()) {

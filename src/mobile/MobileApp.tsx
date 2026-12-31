@@ -156,7 +156,7 @@ export default function MobileApp({ onSwitchDesktop }: { onSwitchDesktop?: () =>
     { mode: 'create' } | { mode: 'edit'; account: MobileAccount } | null
   >(null);
   const [updateEvent, setUpdateEvent] = useState<NativeUpdateEvent>({ status: 'idle' });
-  const appVersion = getNativeAppVersion('1.5.0');
+  const appVersion = getNativeAppVersion('1.5.1');
   const isNative = isNativeAndroid();
 
   const dir = getMobileDir(store.language);

@@ -95,7 +95,7 @@ export function createBrowserPreviewAPI(): MuseManagerAPI {
   let state = loadStorage();
   const openIds = new Set<string>();
   const listeners = new Set<(snapshot: AppSnapshot) => void>();
-  let updateState: UpdateState = { status: 'unavailable', currentVersion: '1.4.0' };
+  let updateState: UpdateState = { status: 'unavailable', currentVersion: '1.4.1' };
 
   const buildSnapshot = (): AppSnapshot => {
     const viewStates: Record<string, AccountViewState> = {};
@@ -123,7 +123,7 @@ export function createBrowserPreviewAPI(): MuseManagerAPI {
       viewStates,
       updateState: { ...updateState },
       isElectron: false,
-      appVersion: '1.4.0',
+      appVersion: '1.4.1',
     };
   };
 
@@ -317,7 +317,7 @@ export function createBrowserPreviewAPI(): MuseManagerAPI {
     openExternal: async () => {},
 
     checkForUpdates: async () => {
-      updateState = { status: 'unavailable', currentVersion: '1.4.0' };
+      updateState = { status: 'unavailable', currentVersion: '1.4.1' };
       emit();
       return updateState;
     },

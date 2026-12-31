@@ -49,6 +49,7 @@ import org.mozilla.geckoview.GeckoResult
 import org.mozilla.geckoview.GeckoSession
 import org.mozilla.geckoview.GeckoSessionSettings
 import org.mozilla.geckoview.GeckoView
+import org.mozilla.geckoview.WebRequestError
 import org.mozilla.geckoview.WebResponse
 import java.util.concurrent.Executors
 
@@ -143,6 +144,9 @@ class AccountWebActivity : AppCompatActivity() {
     private var tunnelEnabled: Boolean = false
     private var tunnelBadgeLabel: String = "WG"
     private var hasReceivedPageError: Boolean = false
+    private var hasLoadedMainDocument: Boolean = false
+    private var lastProgressPercent: Int = -1
+    private var ownerToken: Long = 0L
     private var desktopMode: Boolean = false
 
     private fun isEn(): Boolean = language == "en"
@@ -185,6 +189,7 @@ class AccountWebActivity : AppCompatActivity() {
         }
         desktopMode = loadDesktopPref()
 
+        ownerToken = GeckoEngine.claimOwner()
         vault = SecureVault(applicationContext)
         tunnelManager = AppRuntime.getOrCreateTunnelManager(applicationContext, vault)
 
@@ -651,6 +656,8 @@ class AccountWebActivity : AppCompatActivity() {
 
     private fun updateProgressBars(percent: Int) {
         val clamped = percent.coerceIn(5, 100)
+        if (clamped == lastProgressPercent) return
+        lastProgressPercent = clamped
         cardProgressTrack.post {
             val w = cardProgressTrack.width
             if (w > 0) {
@@ -673,6 +680,7 @@ class AccountWebActivity : AppCompatActivity() {
     }
 
     private fun showLoadingState(title: String, body: String, showActions: Boolean, progress: Int) {
+        if (isFinishing || isDestroyed) return
         hasReceivedPageError = showActions
         loadingTitle.text = title
         loadingBody.text = body
@@ -682,6 +690,7 @@ class AccountWebActivity : AppCompatActivity() {
             stopOrbitAnimation()
             orbitView.visibility = View.INVISIBLE
         } else {
+            lastProgressPercent = -1
             startOrbitAnimation()
             updateProgressBars(progress)
         }
@@ -691,7 +700,7 @@ class AccountWebActivity : AppCompatActivity() {
     }
 
     private fun fadeOutLoadingOverlay() {
-        if (hasReceivedPageError || loadingOverlay.visibility != View.VISIBLE) return
+        if (isFinishing || isDestroyed || hasReceivedPageError || loadingOverlay.visibility != View.VISIBLE) return
         stopOrbitAnimation()
         loadingOverlay.animate()
             .alpha(0f)
@@ -740,8 +749,9 @@ class AccountWebActivity : AppCompatActivity() {
     }
 
     private fun startProtectedSession() {
+        ownerToken = GeckoEngine.claimOwner()
         // Keep GeckoView fail-closed while initializing tunnel & proxy extension.
-        GeckoEngine.applyFailClosedBlock()
+        GeckoEngine.applyFailClosedBlock(ownerToken)
         if (!tunnelEnabled) {
             updateProgressBars(25)
             GeckoEngine.applyDirectMode(applicationContext) { ok ->
@@ -775,7 +785,7 @@ class AccountWebActivity : AppCompatActivity() {
             runOnUiThread {
                 when (result) {
                     is TunnelManager.StartResult.Failed -> {
-                        GeckoEngine.applyFailClosedBlock()
+                        GeckoEngine.applyFailClosedBlock(ownerToken)
                         AppRuntime.publishTunnelEvent(
                             JSONObject()
                                 .put("accountId", accountId)
@@ -795,7 +805,7 @@ class AccountWebActivity : AppCompatActivity() {
                             runOnUiThread {
                                 if (!applied) {
                                     tunnelManager.stopTunnel(accountId)
-                                    GeckoEngine.applyFailClosedBlock()
+                                    GeckoEngine.applyFailClosedBlock(ownerToken)
                                     showBlockedError(
                                         "FAILED",
                                         tr(
@@ -866,15 +876,58 @@ class AccountWebActivity : AppCompatActivity() {
                 request: GeckoSession.NavigationDelegate.LoadRequest
             ): GeckoResult<AllowOrDeny> {
                 val uri = request.uri
-                if (uri.isNullOrBlank() || uri == "about:blank") {
+                if (uri.isNullOrBlank() || uri == "about:blank" || uri == "about:srcdoc") {
                     return GeckoResult.fromValue(AllowOrDeny.ALLOW)
                 }
                 val scheme = try { Uri.parse(uri).scheme?.lowercase() } catch (_: Exception) { null }
-                return if (scheme == "https" || scheme == "http") {
-                    GeckoResult.fromValue(AllowOrDeny.ALLOW)
-                } else {
-                    GeckoResult.fromValue(AllowOrDeny.DENY)
+                // Allow standard web & in-page schemes while strictly blocking external app deep-links
+                // (tiktok://, snssdk*://, intent://, tel:, mailto:, market://) so real IP never leaks.
+                return when (scheme) {
+                    "https", "http", "blob", "data", "javascript" -> GeckoResult.fromValue(AllowOrDeny.ALLOW)
+                    else -> GeckoResult.fromValue(AllowOrDeny.DENY)
                 }
+            }
+
+            override fun onLoadError(
+                session: GeckoSession,
+                uri: String?,
+                error: WebRequestError
+            ): GeckoResult<String>? {
+                if (popupHolder != null) return null
+                // Ignore harmless sub-frame/embed errors once the main document is visible.
+                val errHost = try { if (!uri.isNullOrBlank()) Uri.parse(uri).host?.lowercase() else null } catch (_: Exception) { null }
+                val mainHost = try { Uri.parse(mainCurrentUrl).host?.lowercase() } catch (_: Exception) { null }
+                val isPrimaryLoad = loadingOverlay.visibility == View.VISIBLE ||
+                    (errHost != null && mainHost != null && (errHost == mainHost || errHost.endsWith(".$mainHost") || mainHost.endsWith(".$errHost")))
+                if (!isPrimaryLoad && hasLoadedMainDocument) {
+                    return null
+                }
+
+                val detail = when (error.category) {
+                    WebRequestError.ERROR_CATEGORY_PROXY -> tr(
+                        "پراکسی یا تونل وصل نه شو (${error.code}). خپل تونل او انټرنیټ وګورئ.",
+                        "Proxy or tunnel connection failed (${error.code}). Check your tunnel and try again."
+                    )
+                    WebRequestError.ERROR_CATEGORY_SECURITY -> tr(
+                        "د امنیتي تصدیق (SSL) ستونزه راغله (${error.code}). د موبایل نیټه او وخت سم وګورئ.",
+                        "Security (SSL) error (${error.code}). Check your phone date/time or network."
+                    )
+                    WebRequestError.ERROR_CATEGORY_NETWORK -> tr(
+                        "د انټرنیټ اړیکه ونه نیول شوه (${error.code}). انټرنیټ مو وګورئ او بیا هڅه وکړئ.",
+                        "Network error (${error.code}). Check your internet connection and try again."
+                    )
+                    else -> tr(
+                        "پاڼه خلاصه نه شوه (${error.code}). مهرباني وکړئ بیا هڅه وکړئ.",
+                        "Could not load page (${error.code}). Please try again."
+                    )
+                }
+                showLoadingState(
+                    title = tr("پاڼه خلاصه نه شوه", "Could not load page"),
+                    body = detail,
+                    showActions = true,
+                    progress = 0
+                )
+                return null
             }
 
             override fun onNewSession(
@@ -900,6 +953,7 @@ class AccountWebActivity : AppCompatActivity() {
                     val mapped = if (tunnelEnabled) 45 + ((progress * 55) / 100) else progress
                     updateProgressBars(mapped)
                     if (progress >= 60) {
+                        hasLoadedMainDocument = true
                         fadeOutLoadingOverlay()
                     }
                 }
@@ -908,18 +962,15 @@ class AccountWebActivity : AppCompatActivity() {
             override fun onPageStop(session: GeckoSession, success: Boolean) {
                 if (popupHolder == null) {
                     if (success) {
+                        hasLoadedMainDocument = true
                         updateProgressBars(100)
                         fadeOutLoadingOverlay()
                     } else if (!hasReceivedPageError) {
-                        showLoadingState(
-                            title = tr("پاڼه خلاصه نه شوه", "Could not load page"),
-                            body = tr(
-                                "انټرنیټ یا تونل مو وګورئ او بیا هڅه وکړئ.",
-                                "Check your connection or tunnel and try again."
-                            ),
-                            showActions = true,
-                            progress = 0
-                        )
+                        // In GeckoView, normal HTTP redirects, blocked deep-links (tiktok://), and
+                        // SPA route cancellations trigger onPageStop(false) even when the page works.
+                        // Real failures are caught explicitly by onLoadError above.
+                        updateProgressBars(100)
+                        fadeOutLoadingOverlay()
                     }
                 }
             }
@@ -1334,8 +1385,10 @@ class AccountWebActivity : AppCompatActivity() {
     private fun closeAndExit() {
         closeAllPopups()
         stopOrbitAnimation()
-        tunnelManager.stopTunnel(accountId)
-        GeckoEngine.applyFailClosedBlock()
+        if (GeckoEngine.isOwner(ownerToken)) {
+            tunnelManager.stopTunnel(accountId)
+            GeckoEngine.applyFailClosedBlock(ownerToken)
+        }
         AppRuntime.publishTunnelEvent(
             JSONObject()
                 .put("accountId", accountId)
@@ -1354,8 +1407,10 @@ class AccountWebActivity : AppCompatActivity() {
         pendingFilePrompt = null
         closeAllPopups()
         stopOrbitAnimation()
-        tunnelManager.stopTunnel(accountId)
-        GeckoEngine.applyFailClosedBlock()
+        if (GeckoEngine.isOwner(ownerToken)) {
+            tunnelManager.stopTunnel(accountId)
+            GeckoEngine.applyFailClosedBlock(ownerToken)
+        }
         try {
             mainSession?.stop()
             mainGeckoView?.releaseSession()
